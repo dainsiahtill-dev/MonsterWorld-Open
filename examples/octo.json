@@ -1,0 +1,21 @@
+{
+  "schema": "monsterworld.studio/v1",
+  "creature": {
+    "name": "柿柿",
+    "legs": 8,
+    "length": 1.4,
+    "lift": 0,
+    "height": 0.93,
+    "stance": 1.04,
+    "colour": 0,
+    "pattern": 1,
+    "balance": 0,
+    "size": 1,
+    "stride": 1,
+    "parts": [
+      "ears",
+      "tuft",
+      "tail"
+    ]
+  }
+}

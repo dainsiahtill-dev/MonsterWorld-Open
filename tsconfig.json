@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@monster-world/engine-math": ["./packages/engine-math/src/index.ts"],
+      "@monster-world/engine-math/*": ["./packages/engine-math/src/*"],
+      "@monster-world/engine-ecs/*": ["./packages/engine-ecs/src/*"],
+      "@monster-world/engine-formats/*": ["./packages/engine-formats/src/*"],
+      "@monster-world/engine-core/*": ["./packages/engine-core/src/*"],
+      "@monster-world/engine-skinpaint/*": ["./packages/engine-skinpaint/src/*"]
+    }
+  },
+  "include": ["apps/**/*.ts", "packages/**/*.ts"]
+}

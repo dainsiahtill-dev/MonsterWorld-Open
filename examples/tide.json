@@ -1,0 +1,22 @@
+{
+  "schema": "monsterworld.studio/v1",
+  "creature": {
+    "name": "潮汐鹿",
+    "legs": 6,
+    "length": 1.22,
+    "lift": 0,
+    "height": 1,
+    "stance": 1,
+    "colour": 1,
+    "pattern": 3,
+    "balance": 0,
+    "size": 1,
+    "stride": 1,
+    "parts": [
+      "horns",
+      "branchial_plume",
+      "forked_fluke",
+      "pleated_sail"
+    ]
+  }
+}

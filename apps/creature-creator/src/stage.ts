@@ -1,0 +1,135 @@
+import * as T from 'three';
+import { loadSculpts, group, V } from './shape';
+import { type Design, basic, strideLength, duty, hipHeight } from './design';
+import { createAnimal } from './creature';
+import { meadow } from './meadow';
+export type Shot = {
+  time: number;
+  cycles: number;
+  yaw: number;
+  pitch: number;
+  distance: number;
+  target: number;
+  motion: number;
+  travel: number;
+  rig: boolean;
+  look?: number;
+  pan?: number;
+};
+export async function buildStage(canvas: HTMLCanvasElement) {
+  await loadSculpts();
+  const renderer = new T.WebGLRenderer({
+    antialias: true,
+    canvas,
+    alpha: false,
+    preserveDrawingBuffer: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.98;
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(34, 1, 0.06, 138);
+  const model = group(scene),
+    terrain = await meadow(scene);
+  let current = basic,
+    animal = createAnimal(model, current);
+  const ray = new T.Raycaster();
+  const resize = (w: number, h: number, r = 1) => {
+    renderer.setPixelRatio(r);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+  function draw(q: Shot) {
+    const { time: t, yaw, pitch, distance: D } = q;
+    const center = V(q.pan || 0, q.target, 0);
+    camera.position
+      .copy(center)
+      .add(
+        V(Math.sin(yaw) * Math.cos(pitch) * D, Math.sin(pitch) * D, Math.cos(yaw) * Math.cos(pitch) * D),
+      );
+    camera.lookAt(center);
+    const planted = animal.pose(t, q.cycles, q.motion, q.rig, q.look ?? 0);
+    terrain(t, q.travel, animal.feet);
+    renderer.render(scene, camera);
+    return planted;
+  }
+  function build(design: Design, draft = false) {
+    current = design;
+    animal = createAnimal(model, design, draft);
+  }
+  function pick(clientX: number, clientY: number) {
+    const rect = canvas.getBoundingClientRect();
+    ray.setFromCamera(
+      new T.Vector2(
+        (2 * (clientX - rect.left)) / rect.width - 1,
+        1 - (2 * (clientY - rect.top)) / rect.height,
+      ),
+      camera,
+    );
+    const hit = ray.intersectObject(model, true).find((h) => {
+      for (let p: T.Object3D | null = h.object; p; p = p.parent)
+        if (!p.visible || p.userData.helper) return false;
+      return true;
+    });
+    if (!hit) return '';
+    for (let p: T.Object3D | null = hit.object; p; p = p.parent)
+      if (p.userData.organ) return String(p.userData.organ);
+    return 'torso';
+  }
+  function framing() {
+    const wide = current.parts.includes('wings');
+    const fin = current.parts.includes('pleated_sail');
+    const tall = current.parts.includes('ears') || current.parts.includes('horns');
+    const compact = canvas.clientWidth <= 760;
+    const width =
+      2.11 * current.length + 1.65 + (wide ? 1.12 : 0.58) * current.size + (current.legs > 4 ? 0.34 : 0);
+    const height =
+      hipHeight(current) +
+      1.35 +
+      (current.legs === 1 ? 0.42 : 0) +
+      (tall || wide || fin ? 0.66 * current.size : 0.15) +
+      Math.max(0, current.lift);
+    return Math.max(8.18, (2.08 * width) / camera.aspect, (compact ? 2.61 : 2.18) * height + 0.88);
+  }
+  async function glb() {
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    const version = model.clone();
+    for (const obj of [...version.children]) if (obj.userData.helper) version.remove(obj);
+    const bytes = await new GLTFExporter().parseAsync(version, {
+      binary: true,
+      onlyVisible: true,
+      trs: true,
+    });
+    if (!(bytes instanceof ArrayBuffer)) throw Error('GLB export failed');
+    return new Blob([bytes], { type: 'model/gltf-binary' });
+  }
+  function markers() {
+    return animal.feet.map((pos, i) => {
+      const v = pos.clone().project(camera);
+      return [v.x * 0.5 + 0.5, 0.5 - v.y * 0.5, pos.y, i];
+    });
+  }
+  return {
+    resize,
+    draw,
+    build,
+    pick,
+    framing,
+    glb,
+    canvas,
+    markers,
+    get design() {
+      return current;
+    },
+    get feet() {
+      return animal.feet;
+    },
+    get model() {
+      return model;
+    },
+  };
+}

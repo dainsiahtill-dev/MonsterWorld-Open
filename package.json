@@ -1,0 +1,29 @@
+{
+  "name": "monsterworld-open",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "A procedural creature editor and a locomotion playground built with Three.js",
+  "engines": {
+    "node": ">=22.21.0"
+  },
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "preview": "vite preview --host 127.0.0.1",
+    "build": "pnpm run typecheck && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs --test tests/*.test.mjs packages/*/tests/unit.mjs",
+    "audit": "node tools/check-release.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2",
+    "vite": "8.3.8"
+  }
+}

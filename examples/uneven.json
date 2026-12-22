@@ -1,0 +1,22 @@
+{
+  "schema": "monsterworld.studio/v1",
+  "creature": {
+    "name": "薄荷",
+    "legs": 4,
+    "length": 1,
+    "lift": 0,
+    "height": 1,
+    "stance": 1,
+    "colour": 2,
+    "pattern": 1,
+    "balance": 0.27,
+    "size": 1,
+    "stride": 1,
+    "parts": [
+      "tuft",
+      "ears",
+      "tail",
+      "imbricate_scutes"
+    ]
+  }
+}
