@@ -24,4 +24,4 @@ run(start)
 
 停止时运行 `cancelAnimationFrame(window.take)`。调用 `s.markers()` 可以取得每只脚的屏幕横坐标、纵坐标、世界高度和序号。屏幕坐标从左上角算起，范围一般为 0 到 1。相机角度使用弧度。录制固定帧率时，使用帧号除以帧率作为时间，逐帧调用 `draw` 并读取 `s.canvas`。
 
-如果要复现样本，先从作品 JSON 取出 `creature` 字段，传入 `s.validate` 后再调用 `s.build`。请在自己的项目中处理录制和字幕。
+如果要复现样本，先从作品 JSON 取出 `creature` 字段，用 `s.validate` 校验。作品引用图鉴器官时，先执行 `await s.preload(body)`，再执行 `s.build(body)`。传入 `action` 和 `actionTime` 可在指定秒数检查中性动作，默认播放行走。

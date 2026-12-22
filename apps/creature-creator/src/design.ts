@@ -1,8 +1,11 @@
+import { validMark, type Mark } from '../../../packages/creature-runtime/src/brush';
 import { Vector3 } from 'three';
 import { fnv1a32 } from '../../../packages/engine-math/src/Hash';
 import { computeMultiLegPhaseOffset01, sampleGaitCycle } from '../../../packages/engine-math/src/Gait';
 import { solveTwoBoneIK } from '../../../packages/engine-math/src/IKSolvers';
 import {
+  breedLifeGenomes,
+  evaluateLifeAllometry,
   sanitizeLifeGenome,
   type LifeSkeletonNodeV1,
 } from '../../../packages/life-protocol/src/LifeGenome';
@@ -32,7 +35,11 @@ export type Organ = keyof typeof addOns;
 export const parts = Object.keys(addOns) as Organ[];
 export const counts = [1, 2, 4, 6, 8];
 export const coats = ['素色', '星斑', '虎纹', '珊瑚纹'];
+export type Stroke = Mark & { coord: [number, number, number] };
 export interface Design {
+  paint?: Stroke[];
+  finish?: number;
+  studioLight?: boolean;
   name: string;
   legs: number;
   length: number;
@@ -45,6 +52,10 @@ export interface Design {
   size: number;
   stride: number;
   parts: Organ[];
+  age?: number;
+  generation?: number;
+  fur?: boolean;
+  fitted?: string[];
 }
 export const basic: Design = {
   name: '柿柿',
@@ -92,6 +103,18 @@ export const limits = {
   stride: [0.45, 1.42],
 } as const;
 export type Slider = keyof typeof limits;
+export const groups: Record<string, Organ[]> = {
+  K: ['horns', 'tuft', 'lamellar_club'],
+  S: ['ears', 'echo_pinna', 'branchial_plume'],
+  T: ['tail', 'forked_fluke'],
+  G: ['pleated_sail', 'imbricate_scutes'],
+  W: ['wings'],
+};
+export function fitPart(d: Design, value: string) {
+  const keep = (d.fitted ?? []).filter((r) => r[5] !== value[5]);
+  if (!(d.fitted ?? []).includes(value)) keep.push(value);
+  return validate({ ...d, fitted: keep });
+}
 export function validate(input: unknown): Design {
   if (!input || typeof input !== 'object') throw Error('缺少造物数据');
   const v = input as Design;
@@ -110,15 +133,53 @@ export function validate(input: unknown): Design {
     if (!Number.isFinite(v[k])) throw Error('缺少体型参数');
     a[k] = Math.max(limits[k][0], Math.min(limits[k][1], v[k]));
   }
+  if (
+    v.fitted !== undefined &&
+    (!Array.isArray(v.fitted) ||
+      v.fitted.length > 5 ||
+      v.fitted.some((k) => typeof k !== 'string' || !/^[NCF]\d{3}\/[KSTGW]\d{2}$/.test(k)) ||
+      new Set(v.fitted.map((k) => k[5])).size !== v.fitted.length)
+  )
+    throw Error('安装位重复或格式错误');
+  if (v.age !== undefined && (!Number.isFinite(v.age) || v.age < 0 || v.age > 1)) throw Error('无效年龄');
+  if (
+    v.generation !== undefined &&
+    (!Number.isInteger(v.generation) || v.generation < 1 || v.generation > 9999)
+  )
+    throw Error('无效代数');
+  if (
+    v.paint !== undefined &&
+    (!Array.isArray(v.paint) ||
+      v.paint.length > 200 ||
+      !v.paint.every(
+        (s) =>
+          validMark(s) &&
+          s.slot === '' &&
+          Array.isArray(s.coord) &&
+          s.coord.length === 3 &&
+          s.coord.every((x) => Number.isFinite(x) && Math.abs(x) < 6),
+      ))
+  )
+    throw Error('无效笔迹');
+  if (v.finish !== undefined && (!Number.isInteger(v.finish) || v.finish < 0 || v.finish > 3))
+    throw Error('未知涂装');
+  const remove = (v.fitted ?? []).flatMap((k) => groups[k[5]]);
   return {
     ...a,
+    ...(v.fitted?.length ? { fitted: [...v.fitted] } : {}),
+    ...(v.age !== undefined ? { age: v.age } : {}),
+    ...(v.generation ? { generation: v.generation } : {}),
+    ...(v.fur === true ? { fur: true } : {}),
+    ...(v.paint?.length ? { paint: v.paint } : {}),
+    ...(v.finish ? { finish: v.finish } : {}),
+    ...(v.studioLight ? { studioLight: true } : {}),
     name: String(v.name || '小兽')
       .trim()
       .slice(0, 18),
     colour: v.colour,
     pattern: v.pattern,
     legs: v.legs,
-    parts: [...new Set(v.parts)],
+    parts: [...new Set(v.parts)].filter((k) => !remove.includes(k)),
   };
 }
 export const hipHeight = (d: Design) => 0.38 + 0.65 * d.height + 0.045 * d.legs ** 0.5;
@@ -162,7 +223,8 @@ export function legPose(
   const ik = solveTwoBoneIK(root, target, pole, total * 0.51, total * 0.49);
   return { ...ik, contact: motion < 0.01 || pose.contact, side };
 }
-export function genome(d: Design) {
+export function genome(input: Design) {
+  const d = mature(input);
   const nodes: LifeSkeletonNodeV1[] = [];
   const add = (
     id: string,
@@ -188,20 +250,90 @@ export function genome(d: Design) {
   return sanitizeLifeGenome({
     id: 'sprig-' + fnv1a32(JSON.stringify(validate(d))).toString(36),
     name: d.name,
-    seed: 1937,
+    seed: fnv1a32(d.name + d.legs + d.colour),
+    generation: d.generation ?? 1,
+    lifeHistory: {
+      age01: d.age ?? 0.72,
+      scars: (d.paint ?? [])
+        .filter((s): s is Stroke & { style: Exclude<Mark['style'], 'ink'> } => s.style !== 'ink')
+        .map((s) => ({
+          style: s.style,
+          anchorNodeId: 'belly',
+          localPos: [s.coord[0], -s.coord[2] * d.length, s.coord[1]],
+          localDir: [0, 0, 1],
+          lengthM: s.radius * 3.1,
+          ageSec: 0,
+        })),
+    },
     skeleton: { nodes },
-    integument: { baseHex, accentHex, bellyHex, roughness: 0.77, iridescence: 0.04 },
-    organs: d.parts.map((key) => ({
-      organId: 'mw:' + key,
-      anchorNodeId: ['tail', 'forked_fluke'].includes(key)
-        ? 'hip'
-        : ['wings', 'imbricate_scutes', 'pleated_sail'].includes(key)
-          ? 'belly'
-          : 'brow',
+    integument: {
+      baseHex,
+      accentHex,
+      bellyHex,
+      roughness: 0.77,
+      iridescence: 0.04,
+      ...(d.fur ? { fur: { style: 'short', lengthM: 0.029, density: 1 } } : {}),
+      ...(d.pattern === 3 ? { turing: { feed: 0.034, kill: 0.061, anisotropy: 1 } } : {}),
+    },
+    organs: [...d.parts, ...(d.fitted ?? [])].map((key) => ({
+      organId: 'mw:' + key.replace('/', '-'),
+      anchorNodeId:
+        key[5] === 'T' || ['tail', 'forked_fluke'].includes(key)
+          ? 'hip'
+          : key[5] === 'W' || key[5] === 'G' || ['wings', 'imbricate_scutes', 'pleated_sail'].includes(key)
+            ? 'belly'
+            : 'brow',
       rotationQuat: [0, 0, 0, 1],
       localOffset: [0, 0, 0],
       scale: d.size,
-      mirror: ['horns', 'wings', 'ears', 'echo_pinna', 'branchial_plume', 'lamellar_club'].includes(key),
+      mirror:
+        key[5] === 'W' ||
+        key[5] === 'S' ||
+        key[5] === 'K' ||
+        ['horns', 'wings', 'ears', 'echo_pinna', 'branchial_plume', 'lamellar_club'].includes(key),
     })),
+  });
+}
+export function mature(d: Design) {
+  if (d.age === undefined) return d;
+  const age = evaluateLifeAllometry(d.age);
+  return {
+    ...d,
+    length: Math.max(0.72, d.length / Math.sqrt(age.headToBodyRatio)),
+    height: Math.max(0.68, d.height * age.legLengthRatio),
+  };
+}
+export function cross(a: Design, b: Design, seed: number) {
+  const offspring = breedLifeGenomes(genome(a), genome(b), seed);
+  const traits = offspring.organs.map((o) => o.organId.slice(3).replace(/^([NCF]\d{3})-/, '$1/'));
+  const fitted: string[] = [],
+    original: Organ[] = [];
+  for (const key of traits) {
+    if (parts.includes(key as Organ)) {
+      if (
+        !Object.values(groups).some(
+          (group) => group.includes(key as Organ) && group.some((v) => original.includes(v)),
+        )
+      )
+        original.push(key as Organ);
+    } else if (/^[NCF]\d{3}\/[KSTGW]\d{2}$/.test(key) && !fitted.some((v) => v[5] === key[5]))
+      fitted.push(key);
+  }
+  const n = offspring.skeleton.nodes.filter((v) => v.kind === 'limb').length / 3;
+  const dominant = counts.includes(n) ? n : a.legs;
+  return validate({
+    ...a,
+    name: offspring.name,
+    legs: dominant,
+    generation: offspring.generation,
+    age: 0.15,
+    stance: (a.stance + b.stance) / 2,
+    height: (a.height + b.height) / 2,
+    length: (a.length + b.length) / 2,
+    colour: seed % 2 === 1 ? a.colour : b.colour,
+    pattern: seed % 3 === 1 ? b.pattern : a.pattern,
+    paint: [],
+    fitted,
+    parts: original,
   });
 }

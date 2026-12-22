@@ -1,53 +1,13 @@
 import * as T from 'three';
-import { V, ball, group, between, mat, sweep, clear, TAU } from './shape';
-import { type Design, groundLift, legPose, legSlot, hipHeight, palettes } from './design';
+import { V, ball, group, between, clear, TAU } from './shape';
+import { evaluateLifeAllometry } from '../../../packages/life-protocol/src/LifeGenome';
+import { type Design, mature, groundLift, legPose, legSlot, hipHeight } from './design';
 import { features } from './anatomy';
+import { buildMotion, type Action } from './motion';
+import { posed } from '../../../packages/creature-runtime/src/skin';
+import { grafts } from './graft';
 import { makeCoat } from './skin';
 
-function limb(parent: T.Group, d: Design, i: number) {
-  const slot = legSlot(d, i);
-  const [, base, hi, cream, ink, accent] = palettes[d.colour],
-    p = group(parent);
-  p.userData.organ = 'legs';
-  const r = d.legs === 1 ? 1.37 : d.legs <= 4 ? 1.08 : 0.82;
-  const upper = group(p),
-    lower = group(p);
-  sweep(
-    upper,
-    [
-      [0, -0.1, 0, 0.146 * r, base],
-      [0, 0.12, 0, 0.196 * r, base],
-      [0, 0.37, 0, 0.178 * r, hi],
-      [0, 0.77, 0, 0.111 * r, base],
-      [0, 1.03, 0, 0.117 * r, ink],
-    ],
-    16,
-  );
-  ball(upper, base, 0, 0.01, 0, 0.184 * r, 0.278, 0.18 * r);
-  const knee = ball(p, ink, 0, 0, 0, 0.128 * r);
-  ball(knee, accent, slot.side * 0.73, 0.05, 0.12, 0.37, 0.75, 0.71);
-  sweep(
-    lower,
-    [
-      [0, -0.04, 0, 0.105 * r, ink],
-      [0, 0.21, 0, 0.121 * r, ink],
-      [0, 0.28, 0, 0.126 * r, hi],
-      [0, 0.34, 0, 0.119 * r, ink],
-      [0, 0.79, 0, 0.083 * r, base],
-      [0, 1.06, 0, 0.106 * r, cream],
-    ],
-    16,
-  );
-  const paw = group(p);
-  paw.scale.setScalar(r);
-  paw.rotation.y = slot.side * 0.21;
-  ball(paw, cream, 0, -0.019, 0.023, 0.153, 0.116, 0.194);
-  for (const x of [-1, 0, 1]) {
-    ball(paw, hi, x * 0.094, -0.071, 0.159 - 0.027 * Math.abs(x), 0.071, 0.064, 0.098);
-    ball(paw, mat(ink, 0.38), x * 0.092, -0.069, 0.216 - 0.028 * Math.abs(x), 0.037, 0.037, 0.065);
-  }
-  return { slot, upper, lower, knee, paw };
-}
 function skeleton(p: T.Group, n: number) {
   const g = group(p),
     links: T.Group[] = [],
@@ -74,6 +34,12 @@ function skeleton(p: T.Group, n: number) {
   }
   let index = 0;
   return {
+    dispose() {
+      for (const m of colours) m.dispose();
+    },
+    offset(y: number) {
+      g.position.y = y;
+    },
     begin(yes: boolean) {
       g.visible = yes;
       index = 0;
@@ -85,20 +51,34 @@ function skeleton(p: T.Group, n: number) {
     },
   };
 }
-export function createAnimal(model: T.Group, d: Design, draft = false) {
+export function createAnimal(model: T.Group, input: Design, draft = false) {
   clear(model);
+  const d = mature(input);
+  const size = d.age === undefined ? 1 : evaluateLifeAllometry(d.age).bodyScale;
+  model.scale.setScalar(size);
   const body = group(model),
     head = group(body);
   const coat = makeCoat(d, body, head, draft),
     animate = features(d, body, head);
-  const legs = Array.from({ length: d.legs }, (_, i) => limb(model, d, i));
+  const stir = grafts(d, coat.field, body, head);
+  const legs = coat.field.limbs.map((l, i) => ({ ...l, slot: legSlot(d, i) }));
   const rig = skeleton(model, legs.length * 3 + 3);
   const feet = legs.map(() => V());
   const track = (p: T.Vector3) => p.applyQuaternion(body.quaternion).add(body.position);
   const length = d.length;
-  function pose(t: number, cycles: number, speed: number, bones = false, look = 0) {
+  const solve = buildMotion(d, coat.field);
+  let hull: Float32Array | undefined;
+  function pose(
+    t: number,
+    cycles: number,
+    speed: number,
+    bones = false,
+    look = 0,
+    action: Action = 'walk',
+    time = t,
+  ) {
     const theta = TAU * cycles;
-    const bounce = speed * groundLift(d, cycles);
+    const bounce = action === 'walk' ? speed * groundLift(d, cycles) : 0;
     const gait = d.legs === 1 ? 0 : d.legs <= 2 ? 1 : 0.52;
     const roll = -0.064 * speed * gait * Math.cos(theta) + 0.63 * d.balance;
     body.position.set(
@@ -116,8 +96,10 @@ export function createAnimal(model: T.Group, d: Design, draft = false) {
       0.112 * Math.sin(t * 1.89) + look,
       -0.4 * roll + 0.071 * Math.sin(2.9 * t),
     );
-    coat();
-    animate(t, cycles + 0.05 * Math.sin(t * 2.3), bounce);
+    const target = action === 'walk' ? undefined : solve(action, time, body, head);
+    coat.begin(target?.location);
+    stir(t, cycles, bounce, target?.wingVal);
+    animate(t, cycles + 0.05 * Math.sin(t * 2.3), bounce, target?.mouthOpen, target?.wingVal, target?.ear);
     rig.begin(bones);
     const hip = track(V(0, 0.01, -0.83 * length)),
       c = body.position,
@@ -128,20 +110,50 @@ export function createAnimal(model: T.Group, d: Design, draft = false) {
     let contacts = 0;
     for (const [i, l] of legs.entries()) {
       const anchor = track(l.slot.hip.clone()),
-        ik = legPose(d, l.slot, anchor, cycles, speed);
-      if (ik.contact && ik.end.y <= 0.18) contacts++;
-      between(l.upper, ik.root, ik.mid);
-      between(l.lower, ik.mid, ik.end);
-      l.knee.position.copy(ik.mid);
-      l.paw.position.copy(ik.end);
-      l.paw.position.y = Math.max(0.14 * l.paw.scale.y, ik.end.y);
-      l.paw.rotation.x = ik.contact ? 0 : -0.22;
-      feet[i].copy(l.paw.position);
+        ik = target ? target.leg(i, l.slot, anchor) : legPose(d, l.slot, anchor, cycles, speed);
+      if (ik.contact) contacts++;
+      const end = ik.end;
+      if (!target?.free) end.y = ik.contact ? 0.14 * l.r : Math.max(end.y, 0.14 * l.r);
+      coat.limb(i, ik.mid, end, ik.contact ? 0 : -0.18, target?.free);
+      feet[i].copy(end);
       rig.line(c, ik.root);
       rig.line(ik.root, ik.mid);
       rig.line(ik.mid, ik.end);
     }
+    // For poses with a rolling or lowered torso a foot may cease to be
+    // the lowest point. Settle against the same skinned surface as picking.
+    rig.offset(0);
+    if (target) {
+      const g = coat.mesh.geometry;
+      hull ??= new Float32Array(g.attributes.position.count * 3);
+      posed(g, coat.skin.data, hull);
+      const m = new T.Matrix4().makeRotationFromQuaternion(body.quaternion).elements;
+      let min = Infinity;
+      for (let j = 0; j < hull.length; j += 3)
+        min = Math.min(min, hull[j] * m[1] + hull[j + 1] * m[5] + hull[j + 2] * m[9] + body.position.y);
+      const lift = action === 'hover_flap' ? 0.27 : action === 'swim' ? 0.15 : 0;
+      const delta = 0.003 - min + lift;
+      body.position.y += delta;
+      rig.offset(delta);
+      contacts = 0;
+      for (const f of feet) {
+        f.y += delta;
+        if (f.y <= 0.18) contacts++;
+      }
+    }
+    if (size !== 1) for (const f of feet) f.multiplyScalar(size);
+    coat.skin.update();
     return contacts;
   }
-  return { pose, feet, head, body };
+  return {
+    pose,
+    feet,
+    head,
+    body,
+    coat,
+    dispose() {
+      coat.dispose();
+      rig.dispose();
+    },
+  };
 }

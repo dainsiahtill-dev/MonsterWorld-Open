@@ -1,23 +1,34 @@
+import { evaluateLifeAllometry } from '../../../packages/life-protocol/src/LifeGenome';
 import * as T from 'three';
 import { ball, group, mat, sculpt, sweep, TAU, V } from './shape';
 import { palettes, type Design, type Organ } from './design';
 const gleam = new T.MeshBasicMaterial({ color: '#fffde9' });
 export function features(d: Design, body: T.Group, head: T.Group) {
   const [, base, hi, cream, ink, accent] = palettes[d.colour];
+  const age = d.age === undefined ? undefined : evaluateLifeAllometry(d.age);
   const has = (id: Organ) => d.parts.includes(id);
   const eyes: T.Group[] = [],
     ears: T.Group[] = [],
     wings: T.Group[] = [];
   function organ(id: Organ, g: T.Group, s = 1) {
     g.userData.organ = id;
-    g.scale.setScalar(d.size * s);
+    g.scale.setScalar(
+      d.size *
+        s *
+        (id === 'wings'
+          ? (age?.wingSpanRatio ?? 1)
+          : id === 'horns' || id === 'tuft'
+            ? (age?.hornCrestRatio ?? 1)
+            : 1),
+    );
     return g;
   }
   for (const side of [-1, 1]) {
     const socket = group(head, 0.421 * side, 0.048, 0.568);
     socket.rotation.y = side * 0.51;
     const eye = group(socket);
-    eye.scale.z = 0.825;
+    eye.scale.setScalar(age?.eyeRatio ?? 1);
+    eye.scale.z *= 0.825;
     eyes.push(eye);
     ball(eye, ink, 0, 0, 0, 0.246, 0.272, 0.11);
     ball(eye, mat('#fff5d0', 0.39), 0, -0.011, 0.02, 0.226, 0.247, 0.1);
@@ -159,6 +170,9 @@ export function features(d: Design, body: T.Group, head: T.Group) {
       }
     }
   }
+  const openMouth = group(head, 0, -0.235, 0.869);
+  ball(openMouth, '#501d30', 0, 0, 0, 0.132, 0.091, 0.024);
+  ball(openMouth, '#f38787', 0, -0.041, 0.014, 0.085, 0.036, 0.017);
   const muzzle = group(head, 0, -0.124, 0.867);
   ball(muzzle, mat(ink, 0.36), 0, 0.034, 0.043, 0.129, 0.079, 0.068);
   ball(muzzle, gleam, -0.025, 0.071, 0.1, 0.023, 0.012, 0.008);
@@ -231,15 +245,23 @@ export function features(d: Design, body: T.Group, head: T.Group) {
       fork.scale.setScalar(1.22);
     }
   }
-  return (t: number, pace: number, bounce: number) => {
+  const curled = d.fitted?.some((k) => k[5] === 'K');
+  if (curled)
+    for (const [i, ear] of ears.entries()) {
+      ear.scale.multiplyScalar(0.68);
+      ear.position.set((i ? 1 : -1) * 0.56, 0.24, -0.18);
+    }
+  return (t: number, pace: number, bounce: number, open = 0, beat?: number, earVal = 0) => {
+    openMouth.visible = open > 0.04;
+    openMouth.scale.y = Math.max(0.03, open);
     const blink = Math.pow(Math.max(0, Math.cos(2.61 * t + 2.1)), 128);
-    for (const e of eyes) e.scale.y = 1 - 0.95 * blink;
+    for (const e of eyes) e.scale.y = (age?.eyeRatio ?? 1) * (1 - 0.95 * blink);
     ears.forEach((e, i) => {
-      e.rotation.x = -0.14 + Math.sin(t * 3 + i) * 0.092 + bounce * 0.86;
+      e.rotation.x = -0.14 + 0.12 * earVal + Math.sin(t * 3 + i) * 0.092 + bounce * 0.86;
       e.rotation.z = (i ? -1 : 1) * (0.08 + 0.08 * Math.cos(2.3 * t + i));
     });
     wings.forEach((wing, i) => {
-      wing.rotation.z = (i ? 1 : -1) * (0.04 + 0.49 * Math.sin(pace * TAU + 0.7));
+      wing.rotation.z = (i ? 1 : -1) * (0.04 + 0.49 * (beat ?? Math.sin(pace * TAU + 0.7)));
       wing.rotation.y = (i ? 1 : -1) * 0.12;
     });
     tail.rotation.y = 0.47 * Math.sin(3.23 * t + 0.71) + 0.19 * Math.cos(TAU * pace);

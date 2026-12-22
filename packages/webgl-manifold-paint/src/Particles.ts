@@ -35,7 +35,11 @@ function barycentric(f: PaintFace, p: Vector3): Bary {
 export function locateOnFace(atlas: PaintSurface, face: number, position: Vector3): SurfacePoint {
   return { face, bary: barycentric(atlas.faces[face]!, position) };
 }
-function hinge(a: PaintFace, b: PaintFace, side: number) {
+export function hinge(
+  a: Pick<PaintFace, 'p' | 'normal'>,
+  b: Pick<PaintFace, 'p' | 'normal'>,
+  side: number,
+) {
   const origin = a.p[(side + 1) % 3]!,
     axis = new Vector3().subVectors(a.p[(side + 2) % 3]!, origin).normalize();
   const angle = Math.atan2(
@@ -53,12 +57,7 @@ export function isUvCut(a: PaintFace, b: PaintFace, side: number) {
   }
   return false;
 }
-export function walkSurface(
-  atlas: PaintSurface,
-  start: SurfacePoint,
-  tangent: Vector3,
-  distance: number,
-) {
+export function walkSurface(atlas: PaintSurface, start: SurfacePoint, tangent: Vector3, distance: number) {
   if (!Number.isFinite(distance) || distance < 0) throw new RangeError('Invalid distance');
   let face = start.face,
     point = surfacePosition(atlas, start),

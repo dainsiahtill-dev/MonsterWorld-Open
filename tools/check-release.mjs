@@ -1,6 +1,7 @@
 // A release must stand alone, including its textures and binary buffers.
 import { readFileSync as read, readdirSync as list, lstatSync as stat, existsSync } from 'node:fs';
 import assert from 'node:assert/strict';
+import { gunzipSync } from 'node:zlib';
 const allowed = new Set([
   '.gitattributes',
   '.gitignore',
@@ -53,6 +54,22 @@ function walk(dir) {
           'Private source dependency ' + file,
         );
     }
+    if (file.endsWith('.bin')) {
+      const part = file.startsWith('./public/species/parts/');
+      const allow = part
+        ? /^\.\/public\/species\/parts\/[0-9a-f]{32}\.bin$/
+        : /^\.\/public\/species\/[CFN]\d{3}\.bin$/;
+      assert.ok(allow.test(file), 'Unexpected binary ' + file);
+      const bytes = gunzipSync(read(file), { maxOutputLength: 33554432 });
+      assert.equal(bytes.toString('ascii', 0, 4), part ? 'MDP1' : 'MWD1');
+      const header = bytes.toString('utf8', 8, 8 + bytes.readUInt32LE(4));
+      assert.ok(
+        !blocked.test(header) && !/https?:|\.blend|spore|original-action/i.test(header),
+        'Review document metadata ' + file,
+      );
+      const info = JSON.parse(header);
+      if (!part) assert.equal(file, './public/species/' + info.id + '.bin');
+    }
     if (file.endsWith('.glb')) {
       const b = read(file);
       assert.equal(b.toString('ascii', 0, 4), 'glTF');
@@ -68,6 +85,8 @@ function walk(dir) {
   }
 }
 walk('.');
+assert.equal(files.filter((p) => p.endsWith('.bin')).length, 589);
+assert.equal(files.filter((p) => p.startsWith('./public/species/parts/')).length, 388);
 assert.equal(files.filter((p) => p.endsWith('.glb')).length, 6);
 assert.ok(existsSync('LICENSE') && existsSync('NOTICE.md'));
 console.log('Release checks passed for', files.length, 'files');

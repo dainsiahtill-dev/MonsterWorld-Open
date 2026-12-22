@@ -1,69 +1,67 @@
 # MonsterWorld Open
 
-**给一只小兽装上八条腿，它跑起来会不会打结？**
+**一只长着盘角的鹿会怎么顶撞？把它的角装到八足小兽身上呢？**
 
-这是一个可以直接运行的三维生物创造器。改变体型、换上器官，放慢速度看它如何交替迈步。画面和动作都在本机生成。无需账号、游戏客户端或在线模型服务。
+这是一个可以在浏览器中直接编辑和观察的 3D 生物创造器。图鉴读取项目的 201 份生物文档，允许换件、试动作、画体表。自由塑形可以改变腿数、体型和生长阶段。两个入口共用动作曲线、GPU 双四元数蒙皮、体表画笔与光照。
 
-A small, self-contained Three.js creature editor. Change a body, test a gait and take the editable design home. The interface is in Simplified Chinese.
+![图鉴零件实验](docs/atlas.jpg)
 
-![公开版编辑器实拍](docs/editor.jpg)
+## 在本机启动
 
-## 开始
-
-使用 Node.js 22.21 或更高版本、pnpm 10.28 和支持 WebGL 2 的浏览器。在项目根目录执行以下命令。
+需要 Node.js 22.21 或更高版本、pnpm 10.28 与支持 WebGL 2 的浏览器。在根目录运行以下命令。
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-打开 [生物创造器](http://127.0.0.1:3018/)。调好视角再按空格可停下或试走。开发服务默认仅监听本机。
+打开 [图鉴](http://127.0.0.1:3018/) 或 [自由塑形](http://127.0.0.1:3018/?diy=1)。拖动视窗旋转，滚轮或双指缩放。作品数据保存在本机。
 
-## 先玩三个实验
+## 三个可以直接做的实验
 
-| 实验 | 载入作品 | 观察方法 |
+1. 打开 [岔枝领鹿](http://127.0.0.1:3018/?species=C001)，在「零件」选分枝鹿角。将替换来源改成折电冠羊的盘曲雷角，切到「动作」查看顶撞。试着停在半途，把末端大小从 0.8 调至 1.2。
+2. 打开 [玉瓷甲蛛](http://127.0.0.1:3018/?species=F015)，选行走，在动作面板打开骨架，拖动进度条。对比 [扇贝寄居蟹](http://127.0.0.1:3018/?species=F022) 的落足顺序。每条腿以自身关节链求解，足趾不会被重复计作一条腿。
+3. 在图鉴选择角、耳、翼、尾或背部器官，点「带到自由塑形」。在体型面板切换单足至八足，改变左右腿差，再打开骨架或线框查看肢根。也可以直接试 [八足样本](http://127.0.0.1:3018/?sample=1) 或 [带分枝鹿角的工坊](http://127.0.0.1:3018/?diy=1&organ=C001/K02)。
+
+![八足与图鉴零件](docs/editor.jpg)
+
+## 操作和边界
+
+| 功能 | 图鉴 | 自由塑形 |
 | --- | --- | --- |
-| 八足会打结吗 | [八足柿柿](examples/octo.json) | 打开骨架，切到 0.5 倍速，绕到侧面看两组脚何时交接。 |
-| 长短腿 | [歪脖薄荷](examples/uneven.json) | 正面观察，把“左右腿差”从正值拉到负值，比较肩膀倾斜方向。 |
-| 会跑的鱼 | [潮汐鹿](examples/tide.json) | 转到背面观察褶帆、羽枝鳃和燕尾鳍，再逐个卸下。 |
+| 身体 | 保留每只生物的原生躯干、肢根与支撑链 | 实时隐式场生成躯干、头、腿、足和趾。支持 1、2、4、6、8 足 |
+| 器官 | 按类型及安装位数量匹配，保留左右对称。眼睛和口器可替换 | 11 个基础选项，另有 86 种图鉴器官的 368 个来源选项 |
+| 动作 | 呼吸、行走、奔跑、招牌动作及 24 个中性动作 | 多足步态、24 个中性动作、二阶弹簧跟随 |
+| 涂装 | 原生体色、三平面纹理、叠色、毛流、曲面画笔 | 六种底色、四种花纹、短绒与曲面画笔 |
+| 调试 | 显示骨架、线框，逐段定位动作 | 拖躯干调站高，按 Shift 拖动视角，支持骨架、线框、撤销与重做 |
+| 生长与遗传 | 保留图鉴体型 | 预览四阶段异速生长，可与样本组合性状生成后代 |
 
-点击右上角“导入”并选择 `examples` 中的作品 JSON。也可直接打开 [八足样本](http://127.0.0.1:3018/?sample=1)、[双足样本](http://127.0.0.1:3018/?sample=2) 或 [六足样本](http://127.0.0.1:3018/?sample=3)。
+在涂装页切换山谷与棚拍，比较原色、水粉、淡彩和干刷。进入绘制后在皮肤上画线，或选爪印、切痕、闪电、霜裂、灼痕和年轮。按住 Shift 拖动可以换观察角度。
 
-- 拖动空白处旋转镜头。滚轮或双指缩放。按住 Shift 拖动可优先旋转。
-- 在躯干上上下拖动调节站高。体型面板提供 1、2、4、6、8 足，以及体长、腿长、抬头、站距、左右腿差和步幅。
-- 点击器官或从面板拖进视窗会装到对应解剖位置。再点一次即可卸下。共 11 类，包括 6 件 Blender 器官。相互排斥的同位置器官会替换。
-- 涂装提供六套配色和四种花纹。支持撤销、重做、变异、骨架显示、音效与拍照。
+图鉴的 286 种零件分布在 2,972 个安装位。符合独立几何、无下级依赖和单件或双侧匹配条件的有 155 种、1,143 个安装位。其余结构继续保留在宿主上。更改足数会进入自由塑形的参数身体。将器官带过去只转移所选器官，原生怪兽的整个躯干不会被重建。
 
-## 保存和分享
+## 保存、读取和分享
 
-| 选项 | 得到什么 |
+- 在当前入口用「保存」得到可再次编辑的 JSON。图鉴切换生物之前应先保存想保留的改装。自由塑形有本地自动存档。
+- 「拍照」会在 PNG 附加块写入当前作品。可以在同一入口导入原始 PNG。社交平台重新编码后可能丢失作品信息，长期保存建议同时留 JSON。
+- 模型 GLB 导出当前静态姿态和顶点颜色。程序化动作、运行时材质和调试辅助线不包含在 GLB 里。
+- 自由塑形另可导出 LifeGenome，以及携带作品参数的链接。链接需要接收方能访问同一服务。示例作品位于 [examples](examples)。
+
+## 代码和验证
+
+| 方向 | 核心实现 |
 | --- | --- |
-| 作品 JSON | 工坊可再次导入的完整设计参数。当前作品也会保存在浏览器本地。 |
-| LifeGenome | 面向开发者的 Z 向上骨架、器官语义和体色交换文档，仅导出。 |
-| 模型 GLB | 当前姿态的几何与材质快照。动作求解器保留在代码中。 |
-| 复制造物链接 | 由地址片段携带参数。其他人需要能访问相同的部署地址。本机回环地址只在本机有效。 |
-
-## 工作原理
-
-1. [体型与步态参数](apps/creature-creator/src/design.ts)根据足数生成相位，计算每条腿的落点和膝盖。骨架线显示同一个求解结果。
-2. [连续表面](apps/creature-creator/src/skin.ts)用平滑并集合并六个椭球，用 Surface Nets 提取网格。头颈通过双四元数蒙皮随转头联动。拖动时先使用形变预览，松手后重算必要的表面。
-3. [器官](apps/creature-creator/src/anatomy.ts)由参数化截面与独立 GLB 组成。接缝方向、翼面起伏、尾部摆动以及眨眼都可以修改。
-4. [涂装](packages/engine-skinpaint/src/palette/turing-pattern.ts)包含 Gray–Scott 反应扩散计算。体色和花纹随顶点变形。
-5. [动作](apps/creature-creator/src/creature.ts)在局部坐标里求解双骨 IK，并用移动地面演示步态。采用解析运动学，极端比例可能碰撞。翅膀目前只展示振翅动作，未模拟升力。
-
-本仓库包含可单独研究的 `dqs-ik-gait`、`wasm-implicit-mesh`、`fur-and-scars`、`webgl-manifold-paint`、`zero-gc-ecs-bvh` 和 `life-protocol` 源码。应用按需引用，未启用的模块不会自动进入前端构建。这是独立公开版，采用原创示例和专用入口，未包含完整游戏、历史兼容加载器及全部商业素材。
-
-## 构建和验证
+| 身体与骨架 | [隐式场和权重](apps/creature-creator/src/field.ts)、[多足 IK](apps/creature-creator/src/creature.ts)、[实时动作](apps/creature-creator/src/motion.ts) |
+| 图鉴组装 | [文档解码](packages/creature-runtime/src/CreatureDocument.ts)、[器官移植](packages/creature-runtime/src/sockets.ts)、[体表安装](apps/creature-creator/src/graft.ts) |
+| 动作与渲染 | [动作采样](packages/creature-runtime/src/actors.ts)、[DQS](packages/creature-runtime/src/skin.ts)、[光照](packages/creature-runtime/src/valley.ts) |
+| 体表 | [毛流](packages/creature-runtime/src/fur.ts)、[曲面画笔](packages/creature-runtime/src/brush.ts)、[涂装和笔迹重投影](apps/creature-creator/src/skin.ts) |
 
 ```sh
-pnpm test
-pnpm run audit
+pnpm run verify
 pnpm run build
 pnpm preview
 ```
 
-生产页面位于 `dist/`，可以用普通静态服务器托管。预览地址为 [127.0.0.1:4018](http://127.0.0.1:4018/)。可用 `?cinema=1` 打开无界面取景模式，详见 [取景与脚本](docs/camera.md)。
+生产构建位于 `dist/`，预览地址为 [127.0.0.1:4018](http://127.0.0.1:4018/)。完整图鉴资源包约 296 MiB，按当前生物读取文档和共享零件。开发服务仅监听本机。WebAssembly 内核已随附，`node tools/wasm.mjs` 可检查字节一致性。
 
-可选的隐式场内核附 C 源文件与可运行的 WebAssembly。安装带 wasm32 后端的 Clang 或 Zig 后，执行 `node packages/wasm-implicit-mesh/scripts/kernel.mjs --compile`，随后不带参数再执行一次生成字节模块。可用 `node tools/wasm.mjs` 核对。
-
-[MIT 许可](LICENSE) · [素材与第三方说明](NOTICE.md) · [参与开发](CONTRIBUTING.md)
+[验收记录](docs/verification.md) · [调试取景](docs/camera.md) · [代码许可](LICENSE) · [素材范围](NOTICE.md) · [参与开发](CONTRIBUTING.md)

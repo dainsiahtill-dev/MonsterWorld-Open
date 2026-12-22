@@ -73,9 +73,15 @@ export async function meadow(scene: T.Scene) {
         shader.vertexShader.replace(
           '#include <project_vertex>',
           `
-    vec4 world=modelMatrix*vec4(transformed,1.);
-    nearness=dot(world.xz,normalize(cameraPosition.xz));
-    #include <project_vertex>
+    // Cylindrical billboards preserve vertical trunks on a full orbit.
+    // Use the lens right axis so nearby cards cannot collapse edge-on.
+    vec3 right=normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]));
+    vec3 center=modelMatrix[3].xyz;
+    vec3 world=center+right*transformed.x*length(modelMatrix[0].xyz)
+                +vec3(0.,transformed.y*length(modelMatrix[1].xyz),0.);
+    nearness=dot(center.xz,normalize(cameraPosition.xz));
+    vec4 mvPosition=viewMatrix*vec4(world,1.);
+    gl_Position=projectionMatrix*mvPosition;
    `,
         );
       shader.fragmentShader =

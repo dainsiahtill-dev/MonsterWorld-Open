@@ -1,4 +1,11 @@
 import './style.css';
+import { modes } from '../../../packages/creature-runtime/src/actors';
+import type { Action } from './motion';
+import { library } from '../../../packages/creature-runtime/src/model';
+import type { Mark } from '../../../packages/creature-runtime/src/brush';
+import { card, recipe } from './card';
+import { cross, groups, fitPart, type Stroke } from './design';
+import { preload } from './graft';
 import { buildStage, type Shot } from './stage';
 import { bars, icon } from './controls';
 import {
@@ -37,7 +44,7 @@ async function main() {
   by('loading').remove();
   if (cinema) {
     document.body.classList.add('cinema');
-    const app = Object.assign(stage, { validate, genome, specimens, strideLength, duty });
+    const app = Object.assign(stage, { validate, preload, genome, specimens, strideLength, duty });
     Object.defineProperty(window, 'studio', { value: app });
     stage.resize(innerWidth, innerHeight);
     stage.draw({
@@ -56,10 +63,29 @@ async function main() {
   let d: Design;
   try {
     d = start();
+    await preload(d);
   } catch {
     d = basic;
   }
+  const catalog = await library();
+  const requested = params.get('organ');
+  if (requested) {
+    try {
+      const attached = d.fitted?.includes(requested) ? d : fitPart(d, requested);
+      await preload(attached);
+      d = attached;
+      history.replaceState(null, '', '?diy=1');
+      localStorage.setItem(key, JSON.stringify(d));
+    } catch {
+      console.warn('该零件未能载入');
+    }
+  }
   by('app').insertAdjacentHTML('beforeend', bars(basic));
+  const galleryLink = document.createElement('a');
+  galleryLink.className = 'switchApp';
+  galleryLink.href = './';
+  galleryLink.textContent = '图鉴 201';
+  document.querySelector('.actions')!.prepend(galleryLink);
   const audio = new CosmicAudioEngine();
   // Keep a document separate from live meshes. Undo/redo preserves a single
   // entry for an entire slider drag or a continuous handle gesture.
@@ -76,6 +102,14 @@ async function main() {
     moving = 1,
     pending = true,
     coasting = 0;
+  const selector = by<HTMLSelectElement>('studio-mode');
+  for (const [k, n] of [modes[1], ...modes.slice(4)]) selector.add(new Option(n, k));
+  let action: Action = 'walk',
+    actionTime = 0;
+  selector.onchange = () => {
+    action = selector.value as Action;
+    actionTime = 0;
+  };
   const undo: Design[] = [],
     redo: Design[] = [];
   let messageTimer = 0;
@@ -92,8 +126,99 @@ async function main() {
       .forEach((e) => fn(e.dataset[attr]!, e));
   };
   const input = (key: string) => by<HTMLInputElement>(key);
+  let wire = false,
+    painting = false,
+    inkPointer = -1,
+    pen: [number, number] = [0, 0];
+  let stroke: Stroke[] = [];
+  function finishPaint() {
+    painting = false;
+    canvas.style.cursor = '';
+    active(by('draw'), false);
+    by('draw').textContent = '绘制';
+    inkPointer = -1;
+    stroke = [];
+  }
+  by('draw').onclick = () => {
+    if (painting) {
+      finishPaint();
+      return;
+    }
+    painting = true;
+    active(by('draw'), true);
+    by('draw').textContent = '完成';
+    canvas.style.cursor = 'crosshair';
+    note('拖动画笔，按住 Shift 可旋转');
+  };
+  by('erase').onclick = () => edit({ paint: [] });
+  by('sun').onclick = () => edit({ studioLight: false });
+  by('softbox').onclick = () => edit({ studioLight: true });
+  buttons('finish', (v, b) => (b.onclick = () => edit({ finish: +v })));
+  function paintAt(e: PointerEvent) {
+    const single = by<HTMLSelectElement>('diy-tip').value as Mark['style'];
+    if (stroke.length && (single !== 'ink' || Math.hypot(e.clientX - pen[0], e.clientY - pen[1]) < 6))
+      return;
+    if ((d.paint?.length ?? 0) + stroke.length >= 200) {
+      note('画笔记录已满');
+      return;
+    }
+    const hit = stage.brushPick(e.clientX, e.clientY);
+    if (!hit) return;
+    const coat = stage.animal.coat;
+    const mark: Mark = {
+      ...hit,
+      style: single,
+      color: input('diy-ink').value,
+      radius: single === 'ink' ? 0.051 : 0.112,
+    };
+    if (coat.getBrush().stamp(mark) > 0) {
+      stroke.push(coat.encode(mark));
+      pen = [e.clientX, e.clientY];
+      coat.down?.dye();
+    }
+  }
+  const source = by<HTMLSelectElement>('organ-source');
+  const rows = catalog.actors.flatMap((a) =>
+    Object.keys(a.sockets)
+      .filter((k) => /^[KSTGW]/.test(k))
+      .map((k) => ({ name: catalog.parts[k].name + ' · ' + a.name, key: a.id + '/' + k })),
+  );
+  rows.sort((a, b) => a.key.slice(5).localeCompare(b.key.slice(5)));
+  for (const r of rows) source.add(new Option(r.name, r.key));
+  source.value = requested && rows.some((r) => r.key === requested) ? requested : 'C001/K02';
+  source.onchange = () => (by('fit').textContent = d.fitted?.includes(source.value) ? '卸下' : '装上');
+  by('fit').onclick = async () => {
+    const ref = source.value;
+    const button = by<HTMLButtonElement>('fit');
+    button.disabled = true;
+    try {
+      await preload(fitPart(d, ref));
+      replace(fitPart(d, ref));
+      audio.playAttach();
+    } catch {
+      note('这个器官暂时无法装配');
+    } finally {
+      button.disabled = false;
+    }
+  };
+  by('fleece').onclick = () => edit({ fur: !d.fur });
+  by('mesh').onclick = () => active(by('mesh'), (wire = !wire));
   function refresh() {
+    active(by('fleece'), !!d.fur);
+    active(by('sun'), !d.studioLight);
+    active(by('softbox'), !!d.studioLight);
+    buttons('finish', (v, b) => active(b, (d.finish ?? 0) === +v));
+    by('fit').textContent = d.fitted?.includes(source.value) ? '卸下' : '装上';
+    by('fitted').replaceChildren();
+    for (const ref of d.fitted ?? []) {
+      const b = document.createElement('button');
+      b.textContent = catalog.parts[ref.slice(5)].name + ' ×';
+      b.onclick = () => replace(fitPart(d, ref));
+      by('fitted').append(b);
+    }
     input('name').value = d.name;
+    buttons('age', (v, b) => active(b, (d.age ?? 0.72) === +v));
+    by('generation').textContent = '第 ' + (d.generation ?? 1) + ' 代';
     buttons('part', (k, b) => active(b, d.parts.includes(k as Organ)));
     buttons('legs', (k, b) => active(b, d.legs === +k));
     buttons('palette', (k, b) => active(b, d.colour === +k));
@@ -136,7 +261,16 @@ async function main() {
     }
   }
   const edit = (delta: Partial<Design>) => replace({ ...d, ...delta });
+  buttons('age', (v, b) => (b.onclick = () => edit({ age: +v })));
+  by<HTMLSelectElement>('parent').value = '1';
+  by('cross').onclick = () => {
+    replace(
+      cross(d, specimens[+by<HTMLSelectElement>('parent').value], Math.floor(Math.random() * 0x7fffffff)),
+    );
+    note('第 ' + d.generation + ' 代 · ' + d.name);
+  };
   function tab(index: number) {
+    if (painting) finishPaint();
     document.querySelectorAll('section').forEach((node, i) => {
       node.hidden = index !== i;
       active(by('tab' + i), i === index);
@@ -165,7 +299,10 @@ async function main() {
         imbricate_scutes: 'pleated_sail',
         pleated_sail: 'imbricate_scutes',
       };
-      edit({ parts: [...d.parts.filter((id) => id !== exclude[k]), k] });
+      edit({
+        parts: [...d.parts.filter((id) => id !== exclude[k]), k],
+        fitted: d.fitted?.filter((r) => !groups[r[5]].includes(k)),
+      });
       audio.playAttach();
     }
   }
@@ -285,7 +422,9 @@ async function main() {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
   by('photo').onclick = () => {
-    canvas.toBlob((b) => b && saveFile(b, 'png'));
+    card(canvas, { schema: 'monsterworld.studio/v1', creature: d }, genome(d))
+      .then((blob) => saveFile(blob, 'png'))
+      .catch(() => note('保存照片失败'));
     audio.playPhotoShutter();
   };
   const dialog = document.querySelector('dialog')!;
@@ -330,11 +469,12 @@ async function main() {
     const file = input('file').files?.[0];
     if (!file) return;
     try {
-      if (file.size > 65536) throw Error('作品太大');
-      replace(read(await file.text()));
+      const imported = read(await recipe(file));
+      await preload(imported);
+      replace(imported);
       note('已导入作品');
     } catch {
-      note('请选择工坊导出的作品 JSON');
+      note('请选择工坊作品 JSON 或原始 PNG');
     } finally {
       input('file').value = '';
     }
@@ -361,6 +501,15 @@ async function main() {
     pinch = 0;
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
+    if (painting && !e.shiftKey) {
+      if (inkPointer < 0) {
+        inkPointer = e.pointerId;
+        stroke = [];
+        stage.animal.coat.getBrush().prepare(stage.animal.coat.skin.data);
+        paintAt(e);
+      }
+      return;
+    }
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
     startY = e.clientY;
     stand = d.height;
@@ -374,6 +523,10 @@ async function main() {
   };
   const clamp = (v: number) => Math.max(0.65, Math.min(1.65, v));
   canvas.onpointermove = (e) => {
+    if (inkPointer === e.pointerId) {
+      paintAt(e);
+      return;
+    }
     const old = pointers.get(e.pointerId);
     if (!old) return;
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -394,6 +547,17 @@ async function main() {
     canvas.onpointercancel =
     canvas.onlostpointercapture =
       (e) => {
+        if (inkPointer === e.pointerId) {
+          inkPointer = -1;
+          if (stroke.length) {
+            edit({ paint: [...(d.paint ?? []), ...stroke] });
+            // This stroke is already on the live field. Rebuild only on
+            // topology changes, explicit undo or re-import.
+            lastBuilt = JSON.stringify(d);
+          }
+          stroke = [];
+          return;
+        }
         pointers.delete(e.pointerId);
         apply();
         raise = false;
@@ -402,17 +566,24 @@ async function main() {
     e.preventDefault();
     zoom = clamp(zoom * Math.exp(e.deltaY * 0.001));
   };
-  window.onhashchange = () => {
+  window.onhashchange = async () => {
     if (location.hash.startsWith('#dna=')) {
       try {
-        replace(read(decodeURIComponent(location.hash.slice(5))));
+        const imported = read(decodeURIComponent(location.hash.slice(5)));
+        await preload(imported);
+        replace(imported);
       } catch {
         note('这个造物链接无效');
       }
     }
   };
   window.onkeydown = (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement || dialog.open)
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLSelectElement ||
+      e.target instanceof HTMLButtonElement ||
+      dialog.open
+    )
       return;
     if (e.code === 'Space') {
       e.preventDefault();
@@ -428,7 +599,7 @@ async function main() {
   function draw(now: number, schedule = true) {
     const dt = Math.max(0, Math.min((now - last) / 1000, 0.05));
     last = now;
-    elapsed += dt * rate;
+    if (!painting) elapsed += dt * rate;
     if (!pointers.size) {
       coasting *= Math.exp(-dt * 10);
       yaw += coasting;
@@ -440,31 +611,38 @@ async function main() {
       lastBuilt = signature;
       pending = false;
     }
-    moving += ((playing ? 1 : 0) - moving) * (1 - Math.exp(-dt * 14));
-    const delta = dt * rate * 1.28 * moving;
+    if (!painting) moving += ((playing ? 1 : 0) - moving) * (1 - Math.exp(-dt * 14));
+    const delta = painting ? 0 : dt * rate * 1.28 * moving;
+    if (playing && !painting) actionTime += dt * rate;
     phase += delta;
-    travel += (delta * strideLength(d)) / duty(d);
+    if (action === 'walk') travel += (delta * strideLength(d)) / duty(d);
     const q: Shot = {
       time: elapsed,
       cycles: phase,
       yaw,
       pitch,
       distance: stage.framing() * zoom,
-      target: hipHeight(d) + 0.125 + 0.41 * d.lift,
+      target: (hipHeight(d) + 0.125 + 0.41 * d.lift) * stage.model.scale.y,
       motion: moving,
+      action,
+      actionTime,
       travel,
       rig,
       look: 0.19 * Math.sin(yaw),
     };
+    stage.animal.coat.mesh.material.wireframe = wire;
     count = stage.draw(q);
-    by('state').textContent = !playing ? '观察中' : count + ' 足着地';
+    by('state').textContent = painting ? '绘制中' : !playing ? '观察中' : count + ' 足着地';
     if (schedule) requestAnimationFrame(draw);
   }
   refresh();
-  tab(0);
+  tab(requested ? 1 : 0);
   draw(last);
 }
-main().catch((err) => {
+const diy =
+  params.has('diy') || params.has('sample') || params.has('cinema') || location.hash.startsWith('#dna=');
+const launch = diy ? main() : import('./roster').then((m) => m.run(canvas));
+launch.catch((err) => {
   console.error(err);
   by('app').textContent = '启动失败，请检查是否安装依赖并启用 WebGL 2。';
 });

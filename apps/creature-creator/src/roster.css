@@ -1,0 +1,219 @@
+.roster section {
+  overflow-y: auto;
+  flex: 1;
+  margin-top: 12px;
+  scrollbar-width: thin;
+}
+#animalName {
+  font-size: 23px;
+  font-weight: 780;
+  line-height: 1.35;
+  margin: 5px 0 14px;
+}
+#search,
+#actions {
+  border: 1px solid #c1cfb8;
+  font: inherit;
+  border-radius: 9px;
+  padding: 10px 12px;
+  width: 100%;
+  color: #163932;
+  background: #fff;
+}
+#actions {
+  width: 122px;
+  color: #effbe7;
+  background: #194a42;
+  border: none;
+}
+#filters,
+#moves,
+#track {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 8px 0;
+}
+#filters button,
+#moves button,
+#track button {
+  padding: 8px 0;
+  font-size: 13px;
+}
+#grid button {
+  width: 100%;
+  justify-content: start;
+  border-bottom: 1px solid #dddac6;
+  font-size: 14px;
+  gap: 10px;
+}
+#grid span {
+  font-size: 12px;
+  margin-left: auto;
+  font-weight: 500;
+}
+#grid small {
+  font: 600 12px monospace;
+  letter-spacing: 0.04em;
+}
+#filters [aria-pressed='true'],
+#grid [aria-pressed='true'],
+#moves [aria-pressed='true'],
+#track [aria-pressed='true'],
+#mounts [aria-pressed='true'],
+.row [aria-pressed='true'],
+.roster #brush[aria-pressed='true'] {
+  background: #d4f79c;
+  color: #103d36;
+}
+#prev,
+#next {
+  font-size: 26px;
+  padding: 0 9px;
+}
+.roster #run {
+  min-width: 52px;
+}
+@media (max-width: 760px) {
+  .roster aside {
+    padding-top: 8px;
+  }
+  #animalName {
+    position: absolute;
+    right: 14px;
+    top: 9px;
+    font-size: 14px;
+    width: 27%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .roster header {
+    gap: 5px;
+  }
+  .roster .actions button span {
+    display: none;
+  }
+  .switchApp {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .roster .caption {
+    display: none;
+  }
+  .roster section {
+    margin-top: 6px;
+  }
+}
+.switchApp {
+  display: inline-flex;
+  align-items: center;
+}
+.roster [hidden] {
+  display: none !important;
+}
+.roster .row,
+#mounts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-block: 9px;
+}
+.roster .row button,
+#mounts button,
+.roster #brush,
+.transfer {
+  background: #e9f0e2;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.roster #brush,
+.transfer {
+  width: 100%;
+  color: white;
+  background: #216652;
+  padding: 10px;
+  border-radius: 10px;
+  display: block;
+  text-align: center;
+  text-decoration: none;
+  font-weight: 700;
+  margin-top: 12px;
+}
+.roster #brush:hover,
+.transfer:hover {
+  background: #155848;
+}
+.roster section p,
+#fixed {
+  font-size: 13px;
+  color: #5b7968;
+}
+.roster section select {
+  border: 1px solid #c1cfb8;
+  font: inherit;
+  padding: 8px;
+  border-radius: 9px;
+  width: 100%;
+  background: white;
+  color: #163932;
+}
+.roster input[type='color'] {
+  padding: 0;
+  width: 62px;
+  height: 26px;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.roster section:not(.list) {
+  padding-right: 5px;
+}
+.roster #moves {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.roster .caption i {
+  letter-spacing: 0.5px;
+}
+@media (max-width: 760px) {
+  .roster #tray {
+    gap: 2px;
+  }
+  .roster #actions {
+    width: 90px;
+    font-size: 13px;
+  }
+  .roster .brand {
+    font-size: 14px;
+  }
+  .roster header {
+    justify-content: space-between;
+  }
+  .roster aside nav {
+    width: 67%;
+  }
+  .roster aside nav button {
+    font-size: 12px;
+  }
+  .roster .actions {
+    gap: 2px;
+  }
+  .roster .actions button {
+    padding: 6px;
+  }
+}
+.roster .row button[aria-pressed='true'],
+.roster #mounts button[aria-pressed='true'],
+.roster nav button[aria-pressed='true'] {
+  background: #115445;
+  color: #fff;
+}
+.roster #brush[aria-pressed='true'] {
+  background: #c7f679;
+  color: #153b30;
+}
+.roster #animalName {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}

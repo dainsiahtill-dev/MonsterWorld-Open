@@ -538,3 +538,91 @@ body.cinema #app {
     font-size: 14px;
   }
 }
+.switchApp {
+  color: #e2ffc5;
+  text-decoration: none;
+  font-size: 14px;
+  white-space: nowrap;
+  font-weight: 750;
+  padding: 8px 10px;
+  border: 1px solid #72ab9385;
+  border-radius: 9px;
+}
+.catalog-tools {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+#studio-mode {
+  width: 100%;
+}
+.grow {
+  margin-top: 10px;
+}
+#cross {
+  background: #d4f79c;
+}
+#parent,
+#organ-source,
+#studio-mode,
+#diy-tip {
+  min-width: 0;
+  flex: 1;
+  padding: 10px 6px;
+  border: 1px solid #c1cfb8;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+#fit,
+#fitted button {
+  background: #d4f79c;
+  color: #103d36;
+}
+#fitted button {
+  margin: 6px 6px 0 0;
+  font-size: 12px;
+  padding: 6px;
+}
+@media (max-width: 760px) {
+  .switchApp {
+    font-size: 12px;
+    padding: 5px;
+  }
+  header .brand {
+    font-size: 14px;
+  }
+  .actions button {
+    padding: 5px;
+  }
+  #app:not(.roster) .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  #app:not(.roster) .actions {
+    margin-left: 6px;
+  }
+}
+#draw[aria-pressed='true'] {
+  background: var(--green);
+  color: #fff;
+}
+#finishes {
+  margin-top: 5px;
+}
+#diy-ink {
+  border: none;
+  width: 64px;
+  padding: 0;
+  background: none;
+}
+#app nav button[aria-pressed='true'],
+#app .switch button[aria-pressed='true'] {
+  background: #115445;
+  color: white;
+}
+#app header .switchApp:hover {
+  background: #2b524b;
+}

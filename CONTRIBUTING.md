@@ -4,9 +4,8 @@
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm test
+pnpm run verify
 pnpm run build
-pnpm run audit
 ```
 
 - 新增造物示例时，用“保存作品”导出 JSON，记录足数、预期步态和至少一个可复现的观察角度。请只提交自己创作或有权公开的材料。

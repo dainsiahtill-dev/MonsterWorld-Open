@@ -1,89 +1,32 @@
 import * as T from 'three';
-import { extractSurfaceNets, sdfEllipsoid, sminPoly } from '../../../packages/engine-math/src/SDF';
-import {
-  DualQuaternion,
-  skinVerticesDualQuaternion,
-} from '../../../packages/engine-math/src/DualQuaternion';
+import { DualQuaternion } from '../../../packages/engine-math/src/DualQuaternion';
+import { paintLight, cavity } from '../../../packages/creature-runtime/src/valley';
+import { Brush, type Mark } from '../../../packages/creature-runtime/src/brush';
+import { GroomVolume } from '../../../packages/fur-and-scars/src/Groom';
+import { fleece } from '../../../packages/creature-runtime/src/fur';
+import { BoneTexture } from '../../../packages/creature-runtime/src/skin';
+import { buildField } from './field';
 import {
   sampleTuringField,
   solveGrayScottField,
 } from '../../../packages/engine-skinpaint/src/palette/turing-pattern';
-import { V, geometry } from './shape';
-import { palettes, type Design } from './design';
+import { V, geometry, dyed } from './shape';
+import { palettes, hipHeight, type Design } from './design';
 
 const field = solveGrayScottField({ gridSize: 80, iterations: 295, feed: 0.034, kill: 0.061, seed: 130 });
 const soft = (n: number, a: number, b: number) => T.MathUtils.smoothstep(n, a, b);
 export const face = (d: Design) => V(0, 0.49 + d.lift, 0.96 * d.length);
-// The field is invariant under changes in stride, leg count, ornaments or
-// paint. Cache the undeformed surface and keep DQS writes in the live copy.
-let source: { length: number; lift: number; geometry: T.BufferGeometry } | undefined;
-function bodySurface(d: Design, draft: boolean) {
-  const cache = source;
-  if (cache && cache.length === d.length && cache.lift === d.lift) return cache.geometry.clone();
-  if (cache && draft) {
-    const copy = cache.geometry.clone(),
-      pos = copy.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      const z = pos.getZ(i);
-      pos.setZ(i, z + (d.length - cache.length) * Math.min(0.96, z / cache.length));
-      pos.setY(i, pos.getY(i) + (d.lift - cache.lift) * soft(z / cache.length, 0.18, 0.83));
-    }
-    copy.computeBoundingBox();
-    copy.computeBoundingSphere();
-    return copy;
-  }
-  const L = d.length,
-    F = face(d),
-    h = F.y,
-    zf = F.z;
-  const g = extractSurfaceNets(
-    (x, y, z) => {
-      const mid = sdfEllipsoid(x, y, z, 0, 0.027, -0.07 * L, 0.677, 0.645, 1.197 * L);
-      const chest = sdfEllipsoid(x, y, z, 0, 0.085, 0.47 * L, 0.566, 0.652, 0.65);
-      const n = sdfEllipsoid(x, y, z, 0, h * 0.48, 0.735 * L, 0.48, 0.545, 0.536);
-      const skull = sdfEllipsoid(x, y, z, 0, h, zf, 0.782, 0.715, 0.713);
-      const jowl = sdfEllipsoid(x, y, z, 0, h - 0.195, zf + 0.266, 0.743, 0.442, 0.513);
-      const pout = sdfEllipsoid(x, y, z, 0, h - 0.143, zf + 0.647, 0.405, 0.265, 0.27);
-      return sminPoly(
-        sminPoly(sminPoly(mid, chest, 0.205), n, 0.19),
-        sminPoly(sminPoly(skull, jowl, 0.146), pout, 0.107),
-        0.182,
-      );
-    },
-    {
-      boundsMin: [-0.98, -0.83, -1.36 * L - 0.15],
-      boundsMax: [0.98, 1.43 + d.lift, zf + 1.05],
-      resolution: [55, 69, 96],
-    },
-  );
-  const pos = g.getAttribute('position'),
-    normal = g.getAttribute('normal'),
-    count = pos.count;
-  let volume = 0;
-  for (let i = 0; i < count; i++) volume += pos.getX(i) * normal.getX(i);
-  if (volume < 0) {
-    const ii = g.index!.array;
-    for (let i = 0; i < ii.length; i += 3) [ii[i], ii[i + 2]] = [ii[i + 2], ii[i]];
-    g.computeVertexNormals();
-  }
-  source?.geometry.dispose();
-  source = { geometry: g, length: d.length, lift: d.lift };
-  return g.clone();
-}
 export function makeCoat(d: Design, body: T.Group, head: T.Group, draft = false) {
   const F = face(d),
     L = d.length,
     h = F.y,
     zf = F.z;
-  const g = bodySurface(d, draft);
-  const pos = g.getAttribute('position'),
-    normal = g.getAttribute('normal'),
-    count = pos.count;
-  const rest = new Float32Array(pos.array),
-    nr = new Float32Array(normal.array);
-  const rgb = new Float32Array(count * 3),
-    ids = new Uint16Array(count * 4),
-    weights = new Float32Array(count * 4);
+  const data = buildField(d, draft);
+  const g = data.g.clone(),
+    pos = g.getAttribute('position'),
+    count = pos.count,
+    rest = pos.array;
+  const rgb = new Float32Array(count * 3);
   const [, base, hi, cream, ink, accent] = palettes[d.colour];
   const B = new T.Color(base),
     H = new T.Color(hi),
@@ -97,10 +40,6 @@ export function makeCoat(d: Design, body: T.Group, head: T.Group, draft = false)
       z = rest[3 * i + 2],
       u = z - zf,
       v = y - h;
-    const neck = soft(u + 0.8 * v, -0.89, -0.14);
-    ids[4 * i + 1] = 1;
-    weights[4 * i] = 1 - neck;
-    weights[4 * i + 1] = neck;
     const brow = soft(u + 0.66 * v, -0.86, -0.18);
     const wave = 0.015 * Math.sin(19 * z + 7 * x) + 0.006 * Math.cos(26 * y + 13 * z);
     colour.copy(B).lerp(H, 0.12 + 0.37 * soft(y - v * brow, -0.35, 0.72));
@@ -131,28 +70,109 @@ export function makeCoat(d: Design, body: T.Group, head: T.Group, draft = false)
         0.019 * Math.sin(57 * x + 19 * z) * Math.sin(75 * y + z) +
         0.028 * Math.sin(44 * x - 31 * y + 14 * z),
     );
+    const limb = data.leg[i];
+    if (limb > 0) {
+      const down = soft(-y, 0.29, 0.93);
+      colour.lerp(B.clone().lerp(D, 0.51 * down), limb * 0.89);
+      const cuff = soft(-y, hipHeight(d) - 0.405, hipHeight(d) - 0.272);
+      colour.lerp(C, cuff * limb * 0.89).lerp(D, data.toe[i] * 0.9);
+    }
     colour.toArray(rgb, i * 3);
   }
   g.setAttribute('color', new T.BufferAttribute(rgb, 3));
-  geometry(body, g);
+  const mesh = geometry(body, g);
+  mesh.material = dyed.clone();
+  cavity(g, draft);
+  const lighting = paintLight(mesh.material, d.finish ?? 0, false);
+  if (d.studioLight) lighting.light.value = 0;
+  const skin = new BoneTexture();
+  skin.attach(mesh, data.joint, data.weights);
+  const bones = skin.data,
+    dq = DualQuaternion.identity();
+  function put(id: number, q: T.Quaternion, start: T.Vector3, end: T.Vector3, scale = 1) {
+    const shift = end.clone().sub(start.clone().multiplyScalar(scale).applyQuaternion(q));
+    DualQuaternion.fromRotationTranslation(q, shift, dq);
+    dq.real.toArray(bones, id * 8);
+    dq.dual.toArray(bones, id * 8 + 4);
+    if (scale !== 1) for (let j = id * 8; j < id * 8 + 8; j++) bones[j] *= scale;
+  }
   const pivot = F.clone().add(V(0, -0.17, -0.27)),
     offset = F.clone().sub(pivot);
-  const bones = [DualQuaternion.identity(), DualQuaternion.identity()];
-  return () => {
+  function begin(target?: T.Vector3) {
     const q = head.quaternion;
     head.position.copy(offset).applyQuaternion(q).add(pivot);
-    const shift = pivot.clone().sub(pivot.clone().applyQuaternion(q));
-    DualQuaternion.fromRotationTranslation(q, shift, bones[1]);
-    skinVerticesDualQuaternion(
-      rest,
-      nr,
-      ids,
-      weights,
-      bones,
-      pos.array as Float32Array,
-      normal.array as Float32Array,
+    if (target) head.position.copy(target);
+    put(1, q, F, head.position);
+  }
+  function limb(i: number, knee: T.Vector3, end: T.Vector3, angle: number, free = false) {
+    const { a, middle, foot } = data.field.limbs[i],
+      b = i * 3 + 2;
+    const inv = body.quaternion.clone().invert();
+    const point = (p: T.Vector3) => p.clone().sub(body.position).applyQuaternion(inv);
+    const k = point(knee),
+      e = point(end);
+    const turn = (from: T.Vector3, to: T.Vector3) =>
+      new T.Quaternion().setFromUnitVectors(from.normalize(), to.normalize());
+    put(
+      b,
+      turn(middle.clone().sub(a), k.clone().sub(a)),
+      a,
+      a,
+      k.distanceTo(a) / Math.max(0.01, middle.distanceTo(a)),
     );
-    pos.needsUpdate = true;
-    normal.needsUpdate = true;
+    put(
+      b + 1,
+      turn(foot.clone().sub(middle), e.clone().sub(k)),
+      middle,
+      k,
+      e.distanceTo(k) / Math.max(0.01, foot.distanceTo(middle)),
+    );
+    put(
+      b + 2,
+      (free ? new T.Quaternion() : inv).multiply(new T.Quaternion().setFromAxisAngle(V(1, 0, 0), angle)),
+      foot,
+      e,
+    );
+  }
+  const { surface, boundsMin, boundsMax } = data.field;
+  let brush: Brush | undefined;
+  const getBrush = () => (brush ??= new Brush(g, 3.1));
+  function encode(mark: Mark) {
+    const p = getBrush().point(mark);
+    const h = hipHeight(d);
+    return {
+      ...mark,
+      coord: [p.x, p.y < 0 ? p.y / h : p.y / (1.2 + d.lift), p.z / d.length] as [number, number, number],
+    };
+  }
+  if (d.paint && !draft) {
+    const paint = getBrush();
+    for (const s of d.paint) {
+      const [x, y, z] = s.coord;
+      const hit = paint.project(s, V(x, y < 0 ? y * hipHeight(d) : y * (1.2 + d.lift), z * d.length));
+      if (hit) paint.stamp(hit);
+    }
+  }
+  const down =
+    d.fur && !draft
+      ? fleece(
+          mesh,
+          3.18,
+          new GroomVolume({
+            min: V(...boundsMin),
+            max: V(...boundsMax),
+            size: [26, 30, 40],
+            lift: 0.55,
+            sdf: (p) => surface(p.x, p.y, p.z),
+            comb: (pt) => V(pt.x * 0.08, -0.64, -0.91),
+          }),
+        )
+      : undefined;
+  const dispose = () => {
+    down?.dispose();
+    skin.dispose();
+    mesh.material.dispose();
+    mesh.customDepthMaterial?.dispose();
   };
+  return { begin, limb, mesh, encode, getBrush, lighting, down, skin, dispose, field: data.field };
 }

@@ -91,15 +91,34 @@ export const bars = (d: Design) => `
  <nav>${['体型', '器官', '涂装'].map((name, i) => button('tab' + i, name, ['steps', 'box', 'paint'][i])).join('')}</nav>
  <div class="scroll">
  <section>
+  <div class="label">动作预览 <small>同一套身体</small></div><select id="studio-mode" aria-label="动作预览"></select>
+  <div class="switch grow"><button data-age=".14">幼崽</button><button data-age=".39">亚成</button><button data-age=".72">成体</button><button data-age="1">古兽</button></div>
   <div class="label">足数 <small>步态随足数变化</small></div>
   <div class="switch">${counts.map((n) => '<button data-legs="' + n + '">' + n + '</button>').join('')}</div>
   <div class="sliders">${(['length', 'height', 'lift', 'stance', 'balance', 'stride'] as const).map((k) => slider(k, d)).join('')}</div>
+  <div class="label">性状遗传 <small id="generation"></small></div>
+  <div class="catalog-tools"><select id="parent" aria-label="另一个亲本">${specimens.map((s, i) => '<option value="' + i + '">' + s.name + '</option>').join('')}</select><button id="cross">生成后代</button></div>
  </section>
  <section hidden><div class="label">器官库 <small>点击装上，再点卸下</small></div>
+ <div class="catalog-tools">
+  <select id="organ-source" aria-label="图鉴器官"></select>
+  <button id="fit">装上</button>
+ </div>
+ <div id="fitted"></div>
+ <div class="label">基础器官</div>
  <div id="part-grid">${parts.map((k) => '<button draggable="true" data-part="' + k + '">' + icon(k) + addOns[k] + '</button>').join('')}</div>
  <div class="sliders">${slider('size', d)}</div></section>
  <section hidden><div class="label">体色</div>
  <div id="palettes">${palettes.map(([name, b, h, c], i) => '<button data-palette="' + i + '"><i style="background:linear-gradient(115deg,' + b + ' 41%,' + h + ' 41% 71%,' + c + ' 71%)"></i>' + name + '</button>').join('')}</div>
+ <div class="label">毛流与表面</div>
+ <div class="switch"><button id="fleece">柔短绒</button><button id="mesh">看线框</button></div>
+  <div class="label">光照与笔触</div>
+ <div class="switch"><button id="sun">山谷</button><button id="softbox">棚拍</button></div>
+ <div class="switch" id="finishes">${['原色', '水粉', '淡彩', '干刷'].map((t, i) => '<button data-finish="' + i + '">' + t + '</button>').join('')}</div>
+ <div class="label">曲面画笔 <input type="color" id="diy-ink" value="#296e66" aria-label="画笔颜色"></div>
+ <div class="catalog-tools">
+ <select id="diy-tip" aria-label="画笔样式"><option value="ink">柔边</option><option value="claw">爪印</option><option value="blade">切痕</option><option value="lightning">闪电</option><option value="frost">霜裂</option><option value="scorch">灼痕</option><option value="stump">年轮</option></select>
+ <button id="draw">绘制</button><button id="erase">清空</button></div>
  <div class="label">花纹</div><div class="switch">${coats.map((a, i) => '<button data-coat="' + i + '">' + a + '</button>').join('')}</div>
  </section>
  </div>
@@ -113,5 +132,5 @@ export const bars = (d: Design) => `
 <dialog><form method="dialog"><button id="close" aria-label="关闭">×</button></form>
  <h2>保存你的生物</h2><p>保留可编辑的身体配方，或导出此刻的模型。</p>
  <div id="savegrid"><button id="json">作品 JSON</button><button id="dna">LifeGenome</button><button id="model">模型 GLB</button><button id="copy">复制造物链接</button></div></dialog>
-<input type="file" id="file" accept=".json" hidden>
+<input type="file" id="file" accept=".json,.png" hidden>
 `;

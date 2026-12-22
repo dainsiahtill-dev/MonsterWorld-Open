@@ -75,7 +75,7 @@ export class StrandLOD {
 
   constructor(
     private readonly geometry: BufferGeometry,
-    private readonly material: ShaderMaterial,
+    private readonly material: Pick<ShaderMaterial, 'uniforms'>,
   ) {
     const { index, rank, start, end } = strandRange(geometry);
     if (!material.uniforms.visible) throw new RangeError('Expected a strand visibility uniform');

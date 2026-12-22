@@ -1,6 +1,6 @@
 {
   "name": "monsterworld-open",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -15,7 +15,11 @@
     "build": "pnpm run typecheck && vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs --test tests/*.test.mjs packages/*/tests/unit.mjs",
-    "audit": "node tools/check-release.mjs"
+    "audit": "node tools/check-release.mjs && node tools/wasm.mjs",
+    "test:surface": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/surface-check.mjs",
+    "test:actors": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/survey.mjs",
+    "test:assembly": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/test-assembly.mjs",
+    "verify": "pnpm run typecheck && pnpm test && pnpm run test:surface && pnpm run test:actors && pnpm run test:assembly && pnpm run audit"
   },
   "dependencies": {
     "three": "0.187.0"
