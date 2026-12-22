@@ -4,6 +4,7 @@ import { loadSculpts, group, V } from './shape';
 import { type Design, basic, strideLength, duty, hipHeight } from './design';
 import type { Action } from './motion';
 import { createAnimal } from './creature';
+import { portraitPass } from './portrait-pass';
 import { meadow } from './meadow';
 import { posed, snapshot } from '../../../packages/creature-runtime/src/skin';
 export type Shot = {
@@ -18,6 +19,7 @@ export type Shot = {
   rig: boolean;
   look?: number;
   pan?: number;
+  aim?: T.Vector3;
   action?: Action;
   actionTime?: number;
 };
@@ -39,6 +41,7 @@ export async function gallery(canvas: HTMLCanvasElement) {
   const model = group(scene),
     terrain = await meadow(scene);
 
+  let portrait: ReturnType<typeof portraitPass> | undefined;
   const ray = new T.Raycaster();
   const resize = (w: number, h: number, r = 1) => {
     renderer.setPixelRatio(r);
@@ -48,7 +51,7 @@ export async function gallery(canvas: HTMLCanvasElement) {
   };
   function draw(q: Shot, feet: T.Vector3[]) {
     const { time: t, yaw, pitch, distance: D } = q;
-    const center = V(q.pan || 0, q.target, 0);
+    const center = q.aim ?? V(q.pan || 0, q.target, 0);
     camera.position
       .copy(center)
       .add(
@@ -56,7 +59,8 @@ export async function gallery(canvas: HTMLCanvasElement) {
       );
     camera.lookAt(center);
     terrain(t, q.travel, feet);
-    renderer.render(scene, camera);
+    if (q.aim) (portrait ??= portraitPass(renderer, scene, model))(camera);
+    else renderer.render(scene, camera);
   }
   return { model, renderer, camera, canvas, resize, draw, ray, scene };
 }

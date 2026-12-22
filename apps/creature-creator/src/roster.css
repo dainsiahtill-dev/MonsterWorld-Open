@@ -217,3 +217,147 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
+#pinLayer {
+  grid-row: 2;
+  grid-column: 2;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: none;
+  align-self: stretch;
+}
+.roster #shapeControls {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  z-index: 3;
+  bottom: 46px;
+  left: calc(50% + 164px);
+  transform: translateX(-50%);
+  color: #fffdf0;
+  background: #14342b;
+  padding: 6px 9px;
+  border-radius: 16px;
+  white-space: nowrap;
+}
+#shapeControls #poseTest {
+  background: #ffd45a;
+  color: #182e25;
+  padding-inline: 18px;
+}
+#shapeControls button:hover {
+  background: #326855;
+}
+.roster.editingShape #tray,
+.editingShape .hint {
+  display: none;
+}
+.roster #tray,
+.roster #message,
+.roster #world-info {
+  z-index: 2;
+}
+.shapeBar {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
+  gap: 5px;
+}
+.shapeBar button,
+.shape #resetPin {
+  background: #e8f0e3;
+  font-size: 13px;
+  padding: 7px 4px;
+}
+.shape .proportions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px 18px;
+}
+.shape .proportions label {
+  margin: 0;
+  font-size: 13px;
+}
+.shape .proportions output,
+.shape #pinSliders output {
+  font-variant-numeric: tabular-nums;
+  color: #397556;
+}
+.shape #pinSliders label {
+  margin-top: 9px;
+}
+#fitNote:not(:empty),
+#shapeNotice:not(:empty) {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff1c9;
+  color: #6f4617;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  #pinLayer {
+    grid-column: 1;
+  }
+  .roster #shapeControls {
+    bottom: calc(var(--dock) + 10px);
+    left: 50%;
+    padding: 4px 7px;
+  }
+  .roster #shapeControls button {
+    font-size: 13px;
+    padding: 7px 10px;
+  }
+  .roster aside nav {
+    width: 70%;
+  }
+  .roster aside nav button {
+    min-width: 0;
+    font-size: 12px;
+    padding: 7px 1px;
+    white-space: nowrap;
+  }
+  .shapeBar {
+    margin-top: 4px;
+  }
+}
+#legLayout {
+  margin-top: 12px;
+}
+#legLayout button {
+  font-size: 13px;
+  padding: 6px 0;
+}
+.roster #portrait {
+  position: absolute;
+  z-index: 2;
+  right: 20px;
+  top: 84px;
+  background: #14342bd9;
+  padding: 8px 14px;
+  color: #fffef3;
+  border-radius: 24px;
+  backdrop-filter: blur(8px);
+  font-size: 13px;
+}
+.roster #portrait[aria-pressed='true'] {
+  background: #d2f7a5;
+  color: #163e36;
+}
+.roster.editingShape #portrait {
+  display: none;
+}
+@media (max-width: 760px) {
+  .roster #portrait {
+    top: 60px;
+    right: 8px;
+    font-size: 12px;
+    padding: 5px 9px;
+  }
+  .roster #world-info {
+    left: 12px;
+    transform: none;
+  }
+}

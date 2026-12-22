@@ -19,6 +19,9 @@
     "test:surface": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/surface-check.mjs",
     "test:actors": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/survey.mjs",
     "test:assembly": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/test-assembly.mjs",
+    "test:structure": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/shape-check.mjs",
+    "test:support": "node --no-warnings --experimental-transform-types --import ./tools/resolve.mjs tools/support-check.mjs",
+    "verify:rig": "pnpm run test:structure && pnpm run test:support",
     "verify": "pnpm run typecheck && pnpm test && pnpm run test:surface && pnpm run test:actors && pnpm run test:assembly && pnpm run audit"
   },
   "dependencies": {

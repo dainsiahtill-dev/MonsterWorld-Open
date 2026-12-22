@@ -7,6 +7,8 @@ import { card, recipe } from './card';
 import { atelier, panel } from './atelier';
 import { readCreation, type Creation } from '../../../packages/creature-runtime/src/document';
 import { snapshot } from '../../../packages/creature-runtime/src/skin';
+import { boneEditor, bonePanel } from './bone-editor';
+import { framing } from './focus';
 import './roster.css';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -27,7 +29,7 @@ export async function run(canvas: HTMLCanvasElement) {
  <aside>
  <div class="caption">CREATURE ATLAS <i>201</i></div>
  <div id="animalName">正在载入</div>
- <nav><button id="list">图鉴</button><button id="organs">零件</button><button id="motion">动作</button><button id="paint">涂装</button></nav>
+ <nav><button id="list">图鉴</button><button id="shape">骨架</button><button id="organs">零件</button><button id="motion">动作</button><button id="paint">涂装</button></nav>
  <section class="list"><input id="search" type="search" placeholder="名称、编号或零件名" autocomplete="off">
  <div id="filters">${[
    ['*', '全部'],
@@ -38,14 +40,17 @@ export async function run(canvas: HTMLCanvasElement) {
    .map(([a, b]) => '<button data-type="' + a + '">' + b + '</button>')
    .join('')}</div>
  <div id="grid"></div></section>
+ ${bonePanel}
  ${panel}
  </aside>
  <input type="file" id="import" accept=".json,.png" hidden>
  <dialog><form method="dialog"><button id="close" aria-label="关闭">×</button></form>
- <h2>保存你的设计</h2><p>作品会保留已更换的器官、体表及动作。静态模型保存当前姿态和顶点色。</p><div id="savegrid"><button id="json">作品 JSON</button><button id="model">静态 GLB</button></div></dialog>
+ <h2>保存你的设计</h2><p>作品会保留骨架、器官、体表及动作。静态模型保存当前姿态和顶点色。</p><div id="savegrid"><button id="json">作品 JSON</button><button id="model">静态 GLB</button></div></dialog>
  <div id="world-info"><i></i><strong id="info"></strong><span id="state"></span></div>
+ <button id="portrait" aria-pressed="false" title="双击身体可对焦该处">头部特写</button>
+ <div id="shapeControls" hidden><button id="side">侧面</button><button id="front">正面</button><button id="top">俯视</button><button id="poseTest">试走</button></div>
  <div id="tray"><button id="prev" title="上一只">‹</button><select id="actions" aria-label="动作"></select><button id="run" aria-label="暂停">${icon('stop')}</button><button id="speed">1×</button><button id="next" title="下一只">›</button></div>
- <div class="hint">拖动旋转 · 滚轮缩放 · 方向键切换生物</div>
+ <div class="hint">拖动旋转 · 滚轮缩放 · 双击局部特写</div>
  <div id="message" role="status"></div>`,
   );
   let actor: RosterModel,
@@ -80,14 +85,53 @@ export async function run(canvas: HTMLCanvasElement) {
     } else playing = prior;
     button();
   });
+  const portrait = framing(canvas, view.camera);
+  function focus(on: boolean) {
+    portrait.set(on);
+    zoom = 1;
+    if (on) {
+      yaw = 0.86;
+      pitch = 0.12;
+    }
+  }
+  get('portrait').onclick = () => focus(!portrait.enabled);
+  canvas.ondblclick = (e) => {
+    if (!actor || actor.editing || get('brush').getAttribute('aria-pressed') === 'true') return;
+    if (portrait.pick(actor, e.clientX, e.clientY)) zoom = 1;
+  };
+  const bone = boneEditor(
+    canvas,
+    view.camera,
+    (s) => bench.reshape(s),
+    (key) => {
+      yaw = key === 'front' ? 0 : Math.PI * 0.5;
+      pitch = key === 'top' ? 1.3 : 0.075;
+      zoom = 1;
+    },
+    (yes) => {
+      if (yes) {
+        setMode('walk');
+        playing = true;
+      }
+      button();
+    },
+  );
   function tab(k: string) {
+    if (k === 'shape' && !bone.opened) {
+      portrait.set(false);
+      yaw = 1.37;
+      pitch = 0.145;
+      zoom = 1;
+    }
+    bone.open(k === 'shape');
+    root.classList.toggle('editingShape', k === 'shape');
     if (k !== 'paint') bench.stop();
-    for (const key of ['list', 'organs', 'motion', 'paint']) {
+    for (const key of ['list', 'shape', 'organs', 'motion', 'paint']) {
       active(get(key), key === k);
       document.querySelector<HTMLElement>('section.' + key)!.hidden = key !== k;
     }
   }
-  for (const k of ['list', 'organs', 'motion', 'paint']) get(k).onclick = () => tab(k);
+  for (const k of ['list', 'shape', 'organs', 'motion', 'paint']) get(k).onclick = () => tab(k);
   function shown() {
     const q = input('search').value.trim().toLowerCase();
     return catalog.actors.filter(
@@ -151,7 +195,11 @@ export async function run(canvas: HTMLCanvasElement) {
   document
     .querySelectorAll<HTMLElement>('[data-mode]')
     .forEach((b) => (b.onclick = () => setMode(b.dataset.mode as Mode)));
-  select('actions').onchange = () => setMode(select('actions').value as Mode);
+  select('actions').onchange = () => {
+    const saved = select('actions').value as Mode;
+    bone.test();
+    setMode(saved);
+  };
   async function load(id: string, creation?: Creation) {
     const row = catalog.actors.find((r) => r.id === id);
     if (!row) return;
@@ -172,12 +220,16 @@ export async function run(canvas: HTMLCanvasElement) {
       enter();
       actor?.dispose();
       actor = candidate;
+      bone.reset(actor);
+      portrait.set(false);
+      zoom = 1;
       chosen = id;
       view.model.add(actor.group);
       get('animalName').textContent = row.name;
       get('info').textContent = id + ' · ' + row.mounts + ' 个安装位';
       get('state').textContent = data.header.boneCount + ' 骨';
-      history.replaceState(null, '', '?species=' + id);
+      // Preserve the opening preset on reload. It belongs only to the first specimen.
+      if (req !== 1 || param.get('species') !== id) history.replaceState(null, '', '?species=' + id);
       list();
       setMode(creation?.mode ?? mode);
     } catch (e) {
@@ -204,6 +256,10 @@ export async function run(canvas: HTMLCanvasElement) {
   get('next').onclick = () => move(1);
   get('run').onclick = () => {
     bench.stop();
+    if (bone.opened && !bone.posing) {
+      bone.test();
+      return;
+    }
     playing = !playing;
     button();
   };
@@ -283,10 +339,11 @@ export async function run(canvas: HTMLCanvasElement) {
   const drag = new Map<number, { x: number; y: number }>();
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
-    if (bench.down(e)) return;
+    if (bone.down(e) || bench.down(e)) return;
     drag.set(e.pointerId, { x: e.clientX, y: e.clientY });
   };
   canvas.onpointermove = (e) => {
+    if (bone.move(e)) return;
     const p = drag.get(e.pointerId);
     if (!p) {
       bench.move(e);
@@ -312,6 +369,7 @@ export async function run(canvas: HTMLCanvasElement) {
     canvas.onlostpointercapture =
       (e) => {
         drag.delete(e.pointerId);
+        bone.up(e);
         bench.up(e);
       };
   canvas.onwheel = (e) => {
@@ -324,16 +382,33 @@ export async function run(canvas: HTMLCanvasElement) {
   list();
   tab('list');
   await load(catalog.actors.find((x) => x.id === param.get('species'))?.id ?? 'C001');
+  const landing = param.get('panel');
+  if (view.model.children.length && landing && ['shape', 'organs', 'paint', 'motion'].includes(landing))
+    tab(landing);
+  if (view.model.children.length && param.get('legs') && actor!.frame.legs.length) {
+    const layout = Number(param.get('legs'));
+    if ([2, 4, 6, 8].includes(layout))
+      document.querySelector<HTMLButtonElement>('[data-support="' + layout + '"]')?.click();
+  }
+  if (param.get('portrait') === '1' && !bone.opened) focus(true);
+  if (param.get('action') && modes.some(([id]) => id === param.get('action')))
+    setMode(param.get('action') as Mode);
   function draw() {
     if (!actor) return;
     actor.play(mode, time);
+    const state =
+      actor.motion.rig.header.boneCount +
+      ' 骨' +
+      (actor.structure.support ? ' · ' + actor.legs.length + ' 足' : '');
+    if (get('state').textContent !== state) get('state').textContent = state;
     const duration = actor.motion.duration(mode);
     input('progress').value = String(Math.floor(((time / duration) % 1) * 1000));
     get('timing').textContent = (time % duration).toFixed(2) + ' / ' + duration.toFixed(2) + ' s';
     if (actor.fur?.mesh.visible) actor.fur.lod.setVisible(actor.fur.count * Math.min(1, 1 / zoom ** 2));
     const aspect = view.camera.aspect;
+    const viewPoint = portrait.target(actor, aspect);
     const h = actor.height,
-      D = Math.max(6.8, 5.1 + h * 1.25, 9.85 / aspect) * zoom;
+      D = (viewPoint?.distance ?? Math.max(6.8, 5.1 + h * 1.25, 9.85 / aspect)) * zoom;
     view.draw(
       {
         time,
@@ -342,15 +417,17 @@ export async function run(canvas: HTMLCanvasElement) {
         pitch,
         distance: D,
         target: actor.target,
+        aim: viewPoint?.aim,
         rig: false,
         motion: 0,
-        travel: mode === 'walk' || mode === 'run' ? time * 1.34 : 0,
+        travel: !actor.editing && (mode === 'walk' || mode === 'run') ? time * 1.34 : 0,
       },
       actor.feet,
     );
+    bone.update();
   }
   function frame(now: number) {
-    if (playing) time += Math.min(0.045, Math.max(0, (now - last) / 1000)) * rate;
+    if (playing && !actor?.editing) time += Math.min(0.045, Math.max(0, (now - last) / 1000)) * rate;
     last = now;
     draw();
     requestAnimationFrame(frame);
@@ -360,6 +437,7 @@ export async function run(canvas: HTMLCanvasElement) {
       value: {
         load,
         bench,
+        bone,
         get actor() {
           return actor;
         },

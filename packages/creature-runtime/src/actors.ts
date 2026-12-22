@@ -10,6 +10,7 @@ import {
   type NeutralId,
   type NeutralMotionBodyHeader,
 } from './NeutralMotion';
+import { footClearance } from './clearance';
 import { computeSpeciesBonePivots } from './pivots';
 import { getFallbackNeutralClip } from './ProceduralNeutralClips';
 import {
@@ -61,9 +62,12 @@ export function actorReader(read: (path: string) => Promise<ArrayBuffer>) {
     });
   };
 }
-export function motionTrack(data: Packet) {
+export function motionTrack(
+  data: Packet,
+  bind?: { palette: Float32Array; native?: (p: Float32Array, m: Mode) => void; pivots?: Float32Array },
+) {
   const { header: h, positions, bones, weights, tracks } = data;
-  const pivots = computeSpeciesBonePivots(h, positions, bones, weights);
+  const pivots = bind?.pivots ?? computeSpeciesBonePivots(h, positions, bones, weights);
   const rig = new NeutralMotion(h, pivots, positions, bones, weights);
   const stride = 8 * h.boneCount,
     n = h.restFrames,
@@ -75,7 +79,9 @@ export function motionTrack(data: Packet) {
     tracks.subarray((n + w) * stride, (n + h.walkFrames) * stride),
     tracks.subarray((n + h.walkFrames) * stride),
   ];
-  const palette = createIdentityDqsPaletteBuffer();
+  const palette = bind?.palette ?? createIdentityDqsPaletteBuffer();
+  const safeFeet = footClearance(data);
+  let corrections = 0;
   function pose(mode: Mode, phase: number) {
     const i = ['rest', 'walk', 'run', 'pose'].indexOf(mode);
     const clip = i < 0 ? getFallbackNeutralClip(mode as NeutralId) : null;
@@ -88,7 +94,14 @@ export function motionTrack(data: Packet) {
     const a = Math.min(count - 1, Math.floor(step));
     blendDqsFramesIntoPalette(frame, h.boneCount, a, (a + 1) % count, step - a, palette);
     if (clip) rig.applyFinalNeutralConstraints(palette, clip);
-    else seatWingPalettes(palette, h.rigTags?.wingSockets);
+    else {
+      bind?.native?.(palette, mode);
+      seatWingPalettes(palette, h.rigTags?.wingSockets);
+    }
+    corrections =
+      bind?.native && mode !== 'death' && mode !== 'swim' && mode !== 'hover_flap'
+        ? safeFeet(palette, pivots)
+        : 0;
     return palette;
   }
   function duration(mode: Mode) {
@@ -109,7 +122,18 @@ export function motionTrack(data: Packet) {
     );
     return point;
   }
-  return { pose, duration, palette, rig, point, pivots };
+  return {
+    pose,
+    duration,
+    palette,
+    rig,
+    point,
+    pivots,
+    settleFeet: () => safeFeet(palette, pivots),
+    get corrections() {
+      return corrections;
+    },
+  };
 }
 export function chains(h: Header) {
   const seen = new Set<number>();

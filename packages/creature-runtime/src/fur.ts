@@ -88,7 +88,7 @@ export function fleece(base: T.Mesh, span: number, field?: GroomVolume, data?: P
     if (n.lengthSq() < 0.5 || n.y < -0.81) continue;
     const t = r.rank * 0.6180339887,
       i = t - Math.floor(t),
-      length = lock ? lock.length * 0.6 : scale * (1.05 + 0.86 * i);
+      length = lock ? lock.length * (0.32 + 0.26 * i) : scale * (1.05 + 0.86 * i);
     if (lock) dir.copy(lock.normal);
     else if (field)
       dir
@@ -119,7 +119,7 @@ export function fleece(base: T.Mesh, span: number, field?: GroomVolume, data?: P
         point
           .copy(r.position)
           .addScaledVector(n, lock ? 0 : -scale * 0.16)
-          .addScaledVector(tangent, (j ? 1 : -1) * (lock ? lock.width * 0.61 : scale * (0.15 + 0.13 * i)));
+          .addScaledVector(tangent, (j ? 1 : -1) * (lock ? lock.width * 0.43 : scale * (0.15 + 0.13 * i)));
       point.toArray(p, v * 3);
       n.toArray(normal, 3 * v);
       rank[v] = count;
@@ -147,7 +147,54 @@ export function fleece(base: T.Mesh, span: number, field?: GroomVolume, data?: P
   add('rank', rank, 1);
   if (attr.mwSurface) add('mwSurface', surface, 2);
   strand.setIndex(new T.BufferAttribute(ids.subarray(0, count * 3), 1));
-  const mesh = new T.Mesh(strand, base.material);
+  const fiber = new Float32Array(count * 3 * 2);
+  for (let i = 0; i < count; i++) fiber.set([-1, 0, 1, 0, 0, 1], i * 6);
+  strand.setAttribute('mwFiber', new T.BufferAttribute(fiber, 2));
+  for (const name of ['mwRest', 'mwAxis', 'mwLens'])
+    if (attr[name]) {
+      const values = new Float32Array(count * 9);
+      for (let i = 0; i < count; i++)
+        for (let j = 0; j < 9; j++) values[i * 9 + j] = attr[name].array[source[i] * 3 + (j % 3)];
+      strand.setAttribute(name, new T.BufferAttribute(values, 3));
+    }
+  const mat = base.material as T.MeshStandardMaterial;
+  const soft = mat.clone();
+  soft.transparent = true;
+  soft.forceSinglePass = true;
+  soft.depthWrite = false;
+  soft.roughness = 0.86;
+  soft.customProgramCacheKey = () => mat.customProgramCacheKey() + '-tapered-strand';
+  soft.onBeforeCompile = (shader, renderer) => {
+    mat.onBeforeCompile(shader, renderer);
+    shader.vertexShader =
+      'attribute vec2 mwFiber;varying vec2 strandCoord;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        'strandCoord=mwFiber;\n#include <project_vertex>',
+      );
+    shader.fragmentShader =
+      'varying vec2 strandCoord;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\nnormal*=faceDirection;',
+        )
+        .replace(
+          '#include <opaque_fragment>',
+          `
+         float t=clamp(strandCoord.y,0.,1.);
+         float u=abs(strandCoord.x)/max(.015,1.-t);
+         float edge=1.-smoothstep(.32,1.,u);
+         float root=smoothstep(0.,.28,t);
+         float fade=1.-smoothstep(.38,1.,t);
+         diffuseColor.a*=edge*fade*(.31+.33*root);
+         outgoingLight=mix(outgoingLight,diffuseColor.rgb,.16)*(.91+.16*t);
+         #include <opaque_fragment>
+       `,
+        );
+  };
+  const mesh = new T.Mesh(strand, soft);
+  mesh.renderOrder = 2;
   mesh.name = 'Fleece';
   mesh.frustumCulled = false;
   mesh.receiveShadow = true;
@@ -175,6 +222,7 @@ export function fleece(base: T.Mesh, span: number, field?: GroomVolume, data?: P
     dispose() {
       mesh.removeFromParent();
       strand.dispose();
+      soft.dispose();
     },
   };
 }

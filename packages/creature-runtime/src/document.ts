@@ -2,7 +2,9 @@ import { modes, type Mode, type Catalog } from './actors';
 import { type Edits, validateEdit } from './sockets';
 import { type Mark, validMark } from './brush';
 
+import { validateShape, type Structure } from './structure';
 export interface Creation {
+  structure?: Structure;
   schema: 'monsterworld.atlas/v1';
   id: string;
   mode: Mode;
@@ -40,6 +42,10 @@ export function readCreation(catalog: Catalog, value: unknown) {
     typeof d.edits !== 'object'
   )
     throw Error('造物格式不正确');
+  if (d.structure !== undefined) {
+    validateShape(d.structure);
+    if (d.structure.support && !base.legs) throw Error('此体型无成对足链');
+  }
   for (const [code, e] of Object.entries(d.edits)) {
     if (!Object.hasOwn(base.sockets, code)) throw Error('不兼容的安装位');
     validateEdit(code, e);

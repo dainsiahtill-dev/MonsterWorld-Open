@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { ContactError } from '../../../packages/creature-runtime/src/clearance';
+import type { Structure } from '../../../packages/creature-runtime/src/structure';
 import { type Catalog, type Packet, type Mode } from '../../../packages/creature-runtime/src/actors';
 import { type RosterModel, packet } from '../../../packages/creature-runtime/src/model';
 import { type Creation, readCreation } from '../../../packages/creature-runtime/src/document';
@@ -16,8 +18,9 @@ export const panel = `
   <label for="donor">替换来源</label><select id="donor"></select>
   <label for="extent">末端大小 <output id="size">1.00</output></label><input type="range" id="extent" step=".01">
   <div class="row"><button id="hide">卸下</button><button id="restore">恢复原件</button></div>
+  <div id="fitNote" role="status"></div>
   <a id="transfer" class="transfer">带到自由塑形</a>
-  <div class="label">固定结构</div><div id="fixed"></div><p>躯干与肢根保留连续表面。要改足数、姿态或体型，可进入自由塑形。</p>
+  <div class="label">固定结构</div><div id="fixed"></div><p>在「骨架」里拖动脊柱或足点，身体与已装器官一起调整。</p>
  </section>
  <section class="motion" hidden>
   <div class="row"><button id="bones">骨架</button><button id="wire">线框</button></div>
@@ -117,6 +120,7 @@ export function atelier(
     link.href = '?diy=1&organ=' + (donor.value || d.id + '/' + k);
   }
   function renderList() {
+    get('fitNote').textContent = actor.warnings.join(' · ');
     const entries = actor.wardrobe.slots
       .slice()
       .sort((a, b) => Number(/^[MV]/.test(a.code)) - Number(/^[MV]/.test(b.code)));
@@ -159,8 +163,15 @@ export function atelier(
     } catch (err) {
       if (token === serial) {
         note('无法安装该零件，已保留原件');
-        console.error(err);
         renderList();
+        if (err instanceof ContactError) {
+          const part = err.part === key ? next.part ?? key : d.edits[err.part]?.part ?? err.part;
+          const label = catalog.parts[part]?.name ?? part;
+          get('fitNote').textContent =
+            label + ' 的活动空间不足。原装配已保留，可以恢复相邻零件或调整体宽。';
+          if (next.source && !Object.values(d.edits).some((v) => v.source === next.source))
+            packets.delete(next.source);
+        } else console.error(err);
       }
     }
   }
@@ -288,13 +299,21 @@ export function atelier(
     up(ev: PointerEvent) {
       if (ev.pointerId === pointer) pointer = -1;
     },
+    reshape(s: Structure) {
+      if (!actor) return;
+      actor.reshape(s, d.edits, packets, d.strokes.flat());
+      d.structure = actor.structure;
+      get('fitNote').textContent = actor.warnings.join(' · ');
+    },
     async prepare(base: RosterModel, creation?: Creation) {
       const cache = new Map<string, Packet>();
       if (creation) {
         readCreation(catalog, creation);
         for (const item of Object.values(creation.edits))
           if (item.source && !cache.has(item.source)) cache.set(item.source, await packet(item.source));
-        base.apply(creation.edits, cache, creation.strokes.flat());
+        if (creation.structure)
+          base.reshape(creation.structure, creation.edits, cache, creation.strokes.flat());
+        else base.apply(creation.edits, cache, creation.strokes.flat());
         base.setFur(creation.fur);
       }
       return () => {
@@ -303,6 +322,7 @@ export function atelier(
         actor = base;
         packets = cache;
         code = '';
+        if (creation?.structure) creation.structure = actor.structure;
         d = creation ?? {
           schema: 'monsterworld.atlas/v1',
           id: base.data.header.id,

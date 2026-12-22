@@ -151,7 +151,7 @@ export function paintLight(mat: T.MeshStandardMaterial, initial: number, isDocum
       shader.vertexShader.replace(
         '#include <project_vertex>',
         `
-   occlusion=mwCavity; pigmentPos=position;
+   occlusion=mwCavity; pigmentPos=${isDocument ? 'mwRest' : 'position'};
    #include <project_vertex>
   `,
       );

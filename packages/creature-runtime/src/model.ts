@@ -7,6 +7,24 @@ import { skeleton } from './skeleton';
 import { Wardrobe, type Edits } from './sockets';
 import { fleece } from './fur';
 import { Brush, type Mark } from './brush';
+import {
+  attenuate,
+  anatomy,
+  plan,
+  newBind,
+  neutral,
+  rebindNative,
+  isRest,
+  validateShape,
+  type Structure,
+  preview,
+  type Anatomy,
+  type Plan,
+} from './structure';
+import { detailColour, detailSource, bindSurface } from './detail';
+import { transformPointByDqsBone } from './TrueDqsPacker';
+import { ContactError } from './clearance';
+import { changeSupport } from './limbs';
 import { BoneTexture, snapshot } from './skin';
 
 const base = import.meta.env?.BASE_URL ?? './';
@@ -71,16 +89,17 @@ export function materialFor(a: Packet) {
       paintGain: intensity,
     });
     shader.vertexShader =
-      'attribute vec2 mwSurface;varying vec2 organ;varying vec3 restP,restN;\n' +
+      'attribute vec3 mwRest,mwAxis,mwLens;varying vec3 lens;attribute vec2 mwSurface;varying vec2 organ;varying vec3 restP,restN;\n' +
       shader.vertexShader.replace(
         '#include <project_vertex>',
         `
-   restP=position;restN=normal;organ=mwSurface;
+   restP=mwRest;restN=mwAxis;organ=mwSurface;lens=mwLens;
    #include <project_vertex>
   `,
       );
     shader.fragmentShader =
       `
+    ${detailSource}
     uniform vec4 coatScale,mixTint;
     uniform float paintGain;
     uniform vec3 pigment;
@@ -107,6 +126,7 @@ export function materialFor(a: Packet) {
     fur*=mix(vec3(1.),layer.rgb*1.992,mask);
     fur=mix(fur,pigment*(.14+.93*sqrt(light)),mask*layer.a);
     fur=mix(fur,mixTint.rgb*(.07+.96*sqrt(light)),mask*mixTint.a*(1.-eye));
+    ${detailColour}
     diffuseColor.rgb=max(vec3(.001),fur*1.06);
    `,
         )
@@ -114,7 +134,12 @@ export function materialFor(a: Packet) {
           '#include <roughnessmap_fragment>',
           `
     #include <roughnessmap_fragment>
-    roughnessFactor=mix(mix(.61,.31+.49*detail.b,mask),.17,eye);
+    roughnessFactor=mix(.59,.32+.45*detail.b,mask);
+    roughnessFactor=mix(roughnessFactor,.43,keratin);
+    roughnessFactor=mix(roughnessFactor,.51,membrane);
+    roughnessFactor=mix(roughnessFactor,.81,fibers);
+    roughnessFactor=mix(roughnessFactor,.18,eye);
+    roughnessFactor=clamp(roughnessFactor+micro*.33,.15,.92);
    `,
         )
         .replace(
@@ -127,7 +152,8 @@ export function materialFor(a: Packet) {
     vec3 grad=w.x*g.zyx+w.y*g.xzy+w.z*g;
     float det=dot(ax,aX);
     vec3 slope=(aX*dot(grad,dFdx(st))+aY*dot(grad,dFdy(st)))*sign(det)/max(1.e-10,abs(det)*coatScale.w);
-    normal=normalize(normal+mask*slope*min(.85,.30/max(.0001,length(slope))));
+    vec3 reliefDetail=(aX*dFdx(micro)+aY*dFdy(micro))*sign(det)/max(1.e-10,abs(det));
+    normal=normalize(normal+(1.-fibers)*(mask*slope*min(.85,.30/max(.0001,length(slope)))-reliefDetail*min(.004,.072/max(.001,length(reliefDetail)))));
    `,
         )
         .replace(
@@ -135,7 +161,12 @@ export function materialFor(a: Packet) {
           `
     float rim=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
     outgoingLight+=vec3(.09,.122,.135)*rim*mask;
-    outgoingLight+=eye*vec3(1.,.99,.83)*smoothstep(.983,.998,dot(normal,normalize(normalize(vViewPosition)+vec3(-.23,.29,0.))));
+    vec3 gaze=normalize(vViewPosition);
+    float broad=smoothstep(.969,.998,dot(normal,normalize(gaze+vec3(-.23,.29,0.))));
+    float spark=smoothstep(.994,.9996,dot(normal,normalize(gaze+vec3(-.22,.32,0.))));
+    vec3 reflected=inverseTransformDirection(reflect(-gaze,normal),viewMatrix);
+    float skyWindow=smoothstep(.10,.42,reflected.y);
+    outgoingLight+=eye*(vec3(.55,.86,1.)*skyWindow*(.034+.16*rim)+vec3(1.,.99,.89)*(.36*broad+1.08*spark));
     #include <opaque_fragment>
    `,
         );
@@ -157,6 +188,70 @@ export function materialFor(a: Packet) {
 export class RosterModel {
   group = new T.Group();
   data: Packet;
+  readonly source: Packet;
+  readonly frame: Anatomy;
+  structure = neutral();
+  shapePlan: Plan;
+  draft?: Plan;
+  draftStructure?: Structure;
+  editing = false;
+  warnings: string[] = [];
+  get editingFrame() {
+    return this.draft ?? this.shapePlan;
+  }
+  get handles() {
+    const q = this.editingFrame;
+    return this.source.header.rigTags!.spineBones.map((i) => this.frame.bones[i].clone().add(q.shifts[i]));
+  }
+  get legHandles() {
+    const pins = this.frame.legs
+      .filter((l) => this.legs.some((k) => k.bone === l.feet[0]))
+      .map((l) => ({
+        pair: l.pair,
+        side: l.side,
+        point: l.point.clone().add(this.editingFrame.shifts[l.feet[0]]),
+      }));
+    const seen = [this.frame.legs.length / 2, this.frame.legs.length / 2];
+    for (const l of this.legs)
+      if (l.bone >= this.source.header.boneCount) {
+        const i = l.side < 0 ? 0 : 1;
+        const p = new T.Vector3().fromArray(this.motion.pivots, 3 * l.bone);
+        const shift = new T.Vector3();
+        transformPointByDqsBone(this.skin.data, l.bone, p.x, p.y, p.z, shift);
+        pins.push({ pair: seen[i]++, side: l.side, point: shift });
+      }
+    return pins;
+  }
+  preview(s: Structure) {
+    this.draft = plan(this.frame, s);
+    this.draftStructure = s;
+  }
+  clearPreview() {
+    this.draft = undefined;
+    this.draftStructure = undefined;
+  }
+  reshape(s: Structure, edits: Edits, sources: Map<string, Packet>, marks: Mark[]) {
+    validateShape(s);
+    if (s.support !== undefined && !this.frame.legs.length) throw Error('此体型没有可复制的支撑链');
+    for (const gain of [1, 0.84, 0.54, 0.28, 0.11]) {
+      const attempt = gain === 1 ? s : attenuate(s, gain);
+      const frame = plan(this.frame, attempt);
+      if (gain < 1) frame.cuts.push('为保持器官间距，已应用 ' + Math.round(gain * 100) + '% 的形变');
+      const model = newBind(this.frame, attempt, frame);
+      const base = rawGeometry(model);
+      base.setAttribute('mwJoint', new T.Uint8BufferAttribute(model.bones, 4));
+      base.setAttribute('mwWeight', new T.BufferAttribute(model.colors, 4));
+      const wardrobe = new Wardrobe(model, base, this.source);
+      try {
+        if (this.install(wardrobe, model, attempt, frame, edits, sources, marks)) return;
+        wardrobe.dispose();
+      } catch (e) {
+        wardrobe.dispose();
+        throw e;
+      }
+    }
+    throw Error('调整会压入相邻器官，已保留上一版骨架');
+  }
   motion: ReturnType<typeof motionTrack>;
   skin: BoneTexture;
   coat: ReturnType<typeof materialFor>;
@@ -171,7 +266,9 @@ export class RosterModel {
   time = 0;
   mode: Mode = 'rest';
   constructor(data: Packet) {
-    this.data = data;
+    this.data = this.source = data;
+    this.frame = anatomy(data);
+    this.shapePlan = plan(this.frame, this.structure);
     this.motion = motionTrack(data);
     this.skin = new BoneTexture(this.motion.palette);
     this.coat = materialFor(data);
@@ -179,6 +276,7 @@ export class RosterModel {
     this.mesh.castShadow = this.mesh.receiveShadow = true;
     this.skin.attach(this.mesh, data.bones, data.colors);
     this.wardrobe = new Wardrobe(data, this.mesh.geometry.clone());
+    bindSurface(this.mesh.geometry, this.source);
     this.rig = skeleton(data.header, this.motion);
     this.group.add(this.mesh, this.rig.helper);
     this.setFur(
@@ -208,13 +306,71 @@ export class RosterModel {
     this.fur?.dye();
   }
   apply(edits: Edits, sources: Map<string, Packet>, marks: Mark[]) {
-    const g = this.wardrobe.build(edits, sources);
+    this.install(this.wardrobe, this.data, this.structure, this.shapePlan, edits, sources, marks);
+  }
+  private install(
+    wardrobe: Wardrobe,
+    model: Packet,
+    s: Structure,
+    frame: Plan,
+    edits: Edits,
+    sources: Map<string, Packet>,
+    marks: Mark[],
+  ) {
+    const changed = wardrobe !== this.wardrobe;
+    const g = wardrobe.build(edits, sources, !isRest(s));
+    if (
+      changed &&
+      !isRest(s) &&
+      g.userData.clearance.some(
+        (hit: { part: string; after: number }) => !edits[hit.part]?.source && hit.after > 0.13,
+      )
+    ) {
+      g.dispose();
+      return false;
+    }
+    const conflict = g.userData.clearance.find((hit: { part: string; after: number }) => hit.after > 0.13);
+    if (conflict) {
+      g.dispose();
+      throw new ContactError(conflict.part);
+    }
+    bindSurface(g, this.source);
+    let extended: Packet | undefined;
+    try {
+      if (s.support) extended = changeSupport(model, g, s.support / 2, s);
+    } catch (e) {
+      g.dispose();
+      throw e;
+    }
+    if (changed || extended) {
+      const data = extended ?? model;
+      const track = motionTrack(data, {
+        palette: this.skin.data,
+        native: isRest(s) && !extended ? undefined : rebindNative(this.frame, frame),
+      });
+      const old = this.rig;
+      this.rig = skeleton(data.header, track);
+      this.rig.helper.visible = old.helper.visible;
+      old.helper.removeFromParent();
+      old.dispose();
+      this.group.add(this.rig.helper);
+      this.data = model;
+      this.motion = track;
+      this.shapePlan = frame;
+      this.structure = structuredClone(s);
+      this.clearPreview();
+      if (changed) this.wardrobe.dispose();
+      this.wardrobe = wardrobe;
+      this.legs = chains(data.header);
+      this.feet = this.legs.map(() => new T.Vector3());
+    }
     this.motion.rig.rebuildContacts(
       g.attributes.position.array as Float32Array,
       g.attributes.mwJoint.array as Uint8Array,
       g.attributes.mwWeight.array as Float32Array,
       g.index!.array,
     );
+    this.warnings = [...this.shapePlan.cuts, ...(g.userData.adjustments ?? [])];
     const hairy = !!this.fur?.mesh.visible;
     this.fur?.dispose();
     this.fur = undefined;
@@ -223,6 +379,7 @@ export class RosterModel {
     this.brush = undefined;
     this.replay(marks);
     this.setFur(hairy);
+    return true;
   }
   get height() {
     return this.data.header.height * this.scale;
@@ -235,10 +392,29 @@ export class RosterModel {
     this.time = time;
     const track = this.motion,
       period = track.duration(mode);
-    track.pose(mode, (time / period) % 1);
+    if (this.editing) {
+      preview(this.frame, this.shapePlan, this.editingFrame, track.palette);
+      const copies = this.mesh.geometry.userData.support?.clones ?? [];
+      for (const [index, clone] of copies.entries()) {
+        const pair = this.frame.legs.length / 2 + (index % (copies.length / 2));
+        const lim = this.structure.limbs[pair],
+          next = this.draftStructure?.limbs[pair] ?? lim;
+        const side = index < copies.length / 2 ? -1 : 1;
+        for (const [j, [from, to]] of clone.entries()) {
+          track.palette.copyWithin(to * 8, from * 8, from * 8 + 8);
+          const w = Math.min(1, (j + 0.2) / 2.2) * this.frame.axial * 0.5;
+          track.palette[to * 8 + 4] += side * (next[0] - lim[0]) * w;
+          track.palette[to * 8 + 6] +=
+            (next[2] - lim[2]) * w + (j === 1 ? (next[1] - lim[1]) * 0.5 * this.frame.axial : 0);
+        }
+      }
+      if (this.structure.support) track.settleFeet();
+    } else track.pose(mode, (time / period) % 1);
     const low = track.rig.floorY(track.palette);
     this.group.position.y =
-      0.006 + (mode === 'hover_flap' ? 0.38 : 0) - (Number.isFinite(low) ? low : 0) * this.scale;
+      0.006 +
+      (!this.editing && mode === 'hover_flap' ? 0.38 : 0) -
+      (Number.isFinite(low) ? low : 0) * this.scale;
     this.skin.update();
     this.rig.update();
     for (let i = 0; i < this.feet.length; i++) {

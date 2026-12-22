@@ -1,3 +1,4 @@
+import { fitClearance } from './clearance';
 import { cavity } from './valley';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -200,18 +201,20 @@ export class Wardrobe {
   constructor(
     readonly data: Packet,
     readonly rest: T.BufferGeometry,
+    readonly original: Packet = data,
   ) {
     this.slots = available(data);
     for (const s of this.slots)
       this.world.addComponent(this.world.spawn(), mount, { ...s, edit: untouched() });
   }
-  build(edits: Edits, packets: Map<string, Packet>) {
+  build(edits: Edits, packets: Map<string, Packet>, shaped = false) {
     const a = this.data,
       base = this.rest.clone(),
       p = base.attributes.position;
     const hidden = new Set<number>(),
       extras: T.BufferGeometry[] = [],
       faceKeys: string[] = [],
+      extraIds: number[] = [],
       v = new T.Vector3();
     this.world.forEach1(mount, (_, s) => {
       const e = edits[s.code] ?? untouched();
@@ -231,6 +234,7 @@ export class Wardrobe {
           hidden.add(id);
           const extra = retarget(a, dst, donor, extract(donor, slots[k]), e.scale);
           extras.push(extra);
+          extraIds.push(id);
           faceKeys.push(s.code + '-' + id + '-' + e.source + '-' + e.part);
         } else
           for (const j of dst.v) {
@@ -260,6 +264,15 @@ export class Wardrobe {
     }
     g.userData.faces = Int32Array.from(faces);
     g.userData.extra = faceKeys;
+    let start = this.data.header.vertCount;
+    g.userData.added = extras.map((x, i) => {
+      const begin = start;
+      start += x.attributes.position.count;
+      return { begin, end: start, slot: extraIds[i] };
+    });
+    const fit = fitClearance(a, g, edits, shaped, this.original);
+    g.userData.adjustments = fit.warnings;
+    g.userData.clearance = fit.metrics;
     g.computeBoundingSphere();
     cavity(g);
     return g;
