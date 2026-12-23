@@ -1,0 +1,27 @@
+{
+  "schema": "monsterworld.studio/v1",
+  "creature": {
+    "name": "鹿角翼兽",
+    "legs": 4,
+    "length": 0.96,
+    "lift": 0,
+    "height": 1.015,
+    "stance": 1,
+    "colour": 1,
+    "pattern": 3,
+    "balance": 0,
+    "size": 1,
+    "stride": 0.91,
+    "parts": [
+      "ears",
+      "tail",
+      "wings"
+    ],
+    "fitted": [
+      "C001/K02"
+    ],
+    "age": 0.72,
+    "generation": 2,
+    "fur": true
+  }
+}
