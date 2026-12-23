@@ -1,11 +1,28 @@
 import './style.css';
+import './math/entrance.css';
 import { modes } from '../../../packages/creature-runtime/src/actors';
 import type { Action } from './motion';
 import { library } from '../../../packages/creature-runtime/src/model';
 import type { Mark } from '../../../packages/creature-runtime/src/brush';
 import { card, recipe } from './card';
 import { cross, groups, fitPart, type Stroke } from './design';
-import { preload } from './graft';
+import { preload, ensurePreloadedDonor } from './graft';
+import {
+  calibratedFreeEmbed,
+  nextFreeMountUid,
+  removeFreeMountSubtree,
+  type FreeMountSpec,
+} from '../../../packages/creature-runtime/src/free-mount';
+import {
+  bodyArchetypeDiyProportions,
+  buildCatalog286,
+  buildUniversalPartTemplate,
+} from '../../../packages/creature-runtime/src/part-catalog';
+import {
+  bboxCenterSnapWidth,
+  prefersMidline,
+  resolveSurfaceSnap,
+} from '../../../packages/creature-runtime/src/surface-snap';
 import { buildStage, type Shot } from './stage';
 import { bars, icon } from './controls';
 import {
@@ -25,6 +42,10 @@ import {
   type Organ,
 } from './design';
 import { CosmicAudioEngine } from './app/CosmicAudio';
+import { arenaBarHtml, TestDriveController } from './test-drive';
+import { EngineSettingsController } from './engine-settings';
+import { FlatBVH } from '../../../packages/engine-math/src/FlatBVH';
+import * as T from 'three';
 const by = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
 const key = 'mw.open.document.v1';
@@ -80,12 +101,22 @@ async function main() {
       console.warn('该零件未能载入');
     }
   }
-  by('app').insertAdjacentHTML('beforeend', bars(basic));
+  by('app').insertAdjacentHTML('beforeend', bars(basic) + arenaBarHtml);
   const galleryLink = document.createElement('a');
   galleryLink.className = 'switchApp';
   galleryLink.href = './';
   galleryLink.textContent = '图鉴 201';
-  document.querySelector('.actions')!.prepend(galleryLink);
+  const arenaBtn = document.createElement('button');
+  arenaBtn.id = 'arenaToggle';
+  arenaBtn.setAttribute('aria-pressed', 'false');
+  arenaBtn.textContent = '试演场';
+  const mathLink = document.createElement('a');
+  mathLink.className = 'switchApp toMath';
+  mathLink.href = '?math=1&species=DIY&view=ik';
+  mathLink.target = '_blank';
+  mathLink.rel = 'noopener';
+  mathLink.textContent = '演算室';
+  document.querySelector('.actions')!.prepend(galleryLink, mathLink, arenaBtn);
   const audio = new CosmicAudioEngine();
   // Keep a document separate from live meshes. Undo/redo preserves a single
   // entry for an entire slider drag or a continuous handle gesture.
@@ -119,6 +150,44 @@ async function main() {
     clearTimeout(messageTimer);
     messageTimer = window.setTimeout(() => (by('message').style.display = 'none'), 1450);
   }
+  let arenaFocusX = 0,
+    arenaFocusZ = 0;
+  const exitArena = () => {
+    by('app').classList.remove('arenaMode');
+    arenaBtn.setAttribute('aria-pressed', 'false');
+    stage.model.position.set(0, 0, 0);
+    stage.model.rotation.y = 0;
+    arenaFocusX = 0;
+    arenaFocusZ = 0;
+  };
+  const testDrive = new TestDriveController(canvas, stage.camera, stage.scene, exitArena, note);
+  let lastBuildMs = 0;
+  const engineSettings = new EngineSettingsController({
+    scene: stage.scene,
+    renderer: stage.renderer,
+    canvas,
+    getTelemetry: () => ({
+      boneCount: Math.max(12, 8 + d.legs * 3),
+      vertexCount: stage.animal.coat.mesh.geometry.attributes.position.count,
+      triangleCount: Math.floor((stage.animal.coat.mesh.geometry.index?.count ?? 0) / 3),
+      freeMountCount: (d.surfaceMounts?.length ?? 0) + (d.fitted?.length ?? 0),
+      editCount: d.parts.length,
+      rebuildMs: lastBuildMs,
+    }),
+    note,
+  });
+  arenaBtn.onclick = () => {
+    if (testDrive.isActive) {
+      testDrive.leave();
+      exitArena();
+    } else {
+      if (painting) finishPaint();
+      playing = true;
+      by('app').classList.add('arenaMode');
+      arenaBtn.setAttribute('aria-pressed', 'true');
+      testDrive.enter();
+    }
+  };
   const active = (b: HTMLElement, v: boolean) => b.setAttribute('aria-pressed', String(v));
   const buttons = (attr: string, fn: (v: string, e: HTMLButtonElement) => void) => {
     document
@@ -178,22 +247,175 @@ async function main() {
     }
   }
   const source = by<HTMLSelectElement>('organ-source');
-  const rows = catalog.actors.flatMap((a) =>
-    Object.keys(a.sockets)
-      .filter((k) => /^[KSTGW]/.test(k))
-      .map((k) => ({ name: catalog.parts[k].name + ' · ' + a.name, key: a.id + '/' + k })),
-  );
-  rows.sort((a, b) => a.key.slice(5).localeCompare(b.key.slice(5)));
+  const full286 = buildCatalog286(catalog);
+  const rows = full286.map((p) => ({
+    name: `[${p.category}] ${p.code} ${p.name} · ${p.donorName}`,
+    key: p.donorId + '/' + p.code,
+    rule: p.rule,
+    partCode: p.code,
+    sourceId: p.donorId,
+  }));
   for (const r of rows) source.add(new Option(r.name, r.key));
   source.value = requested && rows.some((r) => r.key === requested) ? requested : 'C001/K02';
-  source.onchange = () => (by('fit').textContent = d.fitted?.includes(source.value) ? '卸下' : '装上');
+  const updateFitLabel = () => {
+    const ref = source.value;
+    const partCode = ref.slice(5);
+    if (partCode[0] === 'B') {
+      by('fit').textContent = '套用躯干';
+      return;
+    }
+    const inFitted = d.fitted?.includes(ref);
+    const inSurface = (d.surfaceMounts ?? []).some((m) => m.sourceId + '/' + m.partCode === ref);
+    by('fit').textContent = inFitted || inSurface ? '卸下' : '装上';
+  };
+  source.onchange = updateFitLabel;
   by('fit').onclick = async () => {
     const ref = source.value;
+    const [sourceId, partCode] = ref.split('/');
     const button = by<HTMLButtonElement>('fit');
     button.disabled = true;
     try {
-      await preload(fitPart(d, ref));
-      replace(fitPart(d, ref));
+      if (partCode[0] === 'B') {
+        const donorActor = catalog.actors.find((a) => a.id === sourceId);
+        const props = bodyArchetypeDiyProportions(partCode, donorActor);
+        edit({
+          length: props.length,
+          height: props.height,
+          lift: props.lift,
+          stance: props.stance,
+          ...(props.legs ? { legs: props.legs } : {}),
+        });
+        note(`已套用躯干原型 ${catalog.parts[partCode]?.name ?? partCode}`);
+        audio.playAttach();
+        return;
+      }
+      if (/^[KSTGW]/.test(partCode) && catalog.actors.find((a) => a.id === sourceId)?.sockets[partCode]) {
+        await preload(fitPart(d, ref));
+        replace(fitPart(d, ref));
+        audio.playAttach();
+        return;
+      }
+      // For all remaining 200 parts (H, M, V, L, A, D, multi-slot S/K/T/G/W): mount directly on surface!
+      const existing = (d.surfaceMounts ?? []).find((m) => m.sourceId === sourceId && m.partCode === partCode);
+      if (existing) {
+        edit({ surfaceMounts: removeFreeMountSubtree(d.surfaceMounts ?? [], existing.uid) });
+        audio.playDelete();
+        return;
+      }
+      const donor = await ensurePreloadedDonor(sourceId);
+      const tmpl = buildUniversalPartTemplate(donor, partCode);
+      const c = partCode[0];
+      // Raycast the live DIY implicit torso mesh from outside inward so every non-legacy part mounts flush on outer skin!
+      const coatGeo = stage.animal.coat.mesh.geometry;
+      coatGeo.computeBoundingBox();
+      const bbox = coatGeo.boundingBox!;
+      const bCenter = bbox.getCenter(new T.Vector3());
+      const bSize = bbox.getSize(new T.Vector3());
+      const maxDim = Math.max(1, bSize.x, bSize.y, bSize.z);
+      const aimPt = bCenter.clone();
+      const outDir = new T.Vector3(0, 1, 0);
+      if (c === 'H' || c === 'M') {
+        aimPt.set(0, bCenter.y + bSize.y * 0.16, bbox.max.z - bSize.z * 0.12);
+        outDir.set(0, 0.14, 1).normalize();
+      } else if (c === 'V') {
+        aimPt.set(bSize.x * 0.12, bCenter.y + bSize.y * 0.24, bbox.max.z - bSize.z * 0.18);
+        outDir.set(0.55, 0.28, 0.78).normalize();
+      } else if (c === 'A' || c === 'D') {
+        aimPt.set(0, bCenter.y + bSize.y * 0.12, bCenter.z + (c === 'D' ? bSize.z * 0.12 : -bSize.z * 0.05));
+        outDir.set(0, 1, c === 'D' ? 0.22 : 0.05).normalize();
+      } else if (c === 'T') {
+        aimPt.set(0, bCenter.y + bSize.y * 0.05, bbox.min.z + bSize.z * 0.1);
+        outDir.set(0, 0.25, -1).normalize();
+      } else if (c === 'L') {
+        aimPt.set(bSize.x * 0.22, bCenter.y - bSize.y * 0.12, bCenter.z + bSize.z * 0.14);
+        outDir.set(0.85, -0.25, 0.35).normalize();
+      } else {
+        aimPt.set(bSize.x * 0.18, bCenter.y + bSize.y * 0.16, bCenter.z);
+        outDir.set(0.82, 0.52, 0.12).normalize();
+      }
+      const bvh = FlatBVH.build(
+        coatGeo.attributes.position.array as Float32Array,
+        new Uint32Array(coatGeo.index!.array),
+      );
+      const ray = new T.Ray(aimPt.clone().addScaledVector(outDir, maxDim * 2.2), outDir.clone().negate());
+      const hit = bvh.intersectRay(ray);
+      let anchorPt = aimPt.clone().addScaledVector(outDir, maxDim * 0.35);
+      let anchorNorm = outDir.clone();
+      if (hit) {
+        anchorPt = hit.point.clone();
+        const posArr = coatGeo.attributes.position.array as Float32Array;
+        const i0 = bvh.indices[hit.triangleIndex * 3]!,
+          i1 = bvh.indices[hit.triangleIndex * 3 + 1]!,
+          i2 = bvh.indices[hit.triangleIndex * 3 + 2]!;
+        anchorNorm = T.Triangle.getNormal(
+          new T.Vector3(posArr[3 * i0], posArr[3 * i0 + 1], posArr[3 * i0 + 2]),
+          new T.Vector3(posArr[3 * i1], posArr[3 * i1 + 1], posArr[3 * i1 + 2]),
+          new T.Vector3(posArr[3 * i2], posArr[3 * i2 + 1], posArr[3 * i2 + 2]),
+          new T.Vector3(),
+        ).normalize();
+        if (anchorNorm.dot(outDir) < 0) anchorNorm.negate();
+      }
+      const snapped = resolveSurfaceSnap(
+        anchorPt,
+        anchorNorm,
+        tmpl.axis,
+        {
+          width: bboxCenterSnapWidth(-tmpl.widthX * 0.5, tmpl.widthX * 0.5),
+          scale: d.size,
+          preferMidline: prefersMidline(partCode),
+          allowCenter: c !== 'V' && c !== 'L',
+        },
+        { parentCentered: true },
+      );
+      const embed = calibratedFreeEmbed(d.length * 2.2, tmpl.extent * d.size, partCode);
+      const primaryUid = nextFreeMountUid('diy');
+      const mirrorUid =
+        snapped.mirrorPoint && snapped.mirrorNormal && snapped.mirrorRotation
+          ? nextFreeMountUid('diy')
+          : undefined;
+      const added: FreeMountSpec[] = [
+        {
+          uid: primaryUid,
+          sourceId,
+          partCode,
+          donorSlot: tmpl.slotIndex,
+          parentUid: 'body',
+          mirrorUid,
+          centered: snapped.centered,
+          mirrored: false,
+          position: [snapped.point.x, snapped.point.y, snapped.point.z],
+          normal: [snapped.normal.x, snapped.normal.y, snapped.normal.z],
+          rotation: [snapped.rotation.x, snapped.rotation.y, snapped.rotation.z, snapped.rotation.w],
+          scale: d.size,
+          morphGain: tmpl.defaultGain,
+          embedDepth: embed,
+        },
+      ];
+      if (mirrorUid && snapped.mirrorPoint && snapped.mirrorNormal && snapped.mirrorRotation) {
+        added.push({
+          uid: mirrorUid,
+          sourceId,
+          partCode,
+          donorSlot: tmpl.slotIndex,
+          parentUid: 'body',
+          mirrorUid: primaryUid,
+          centered: false,
+          mirrored: true,
+          position: [snapped.mirrorPoint.x, snapped.mirrorPoint.y, snapped.mirrorPoint.z],
+          normal: [snapped.mirrorNormal.x, snapped.mirrorNormal.y, snapped.mirrorNormal.z],
+          rotation: [
+            snapped.mirrorRotation.x,
+            snapped.mirrorRotation.y,
+            snapped.mirrorRotation.z,
+            snapped.mirrorRotation.w,
+          ],
+          scale: d.size,
+          morphGain: tmpl.defaultGain,
+          embedDepth: embed,
+        });
+      }
+      tmpl.geometry.dispose();
+      edit({ surfaceMounts: [...(d.surfaceMounts ?? []), ...added] });
       audio.playAttach();
     } catch {
       note('这个器官暂时无法装配');
@@ -208,12 +430,25 @@ async function main() {
     active(by('sun'), !d.studioLight);
     active(by('softbox'), !!d.studioLight);
     buttons('finish', (v, b) => active(b, (d.finish ?? 0) === +v));
-    by('fit').textContent = d.fitted?.includes(source.value) ? '卸下' : '装上';
+    updateFitLabel();
     by('fitted').replaceChildren();
     for (const ref of d.fitted ?? []) {
       const b = document.createElement('button');
       b.textContent = catalog.parts[ref.slice(5)].name + ' ×';
       b.onclick = () => replace(fitPart(d, ref));
+      by('fitted').append(b);
+    }
+    const seenSm = new Set<string>();
+    for (const sm of d.surfaceMounts ?? []) {
+      if (seenSm.has(sm.uid)) continue;
+      if (sm.mirrorUid) seenSm.add(sm.mirrorUid);
+      const b = document.createElement('button');
+      b.textContent =
+        (catalog.parts[sm.partCode]?.name ?? sm.partCode) +
+        (sm.centered ? '·中' : sm.mirrorUid ? '×2' : '·单') +
+        ' ×';
+      b.onclick = () =>
+        edit({ surfaceMounts: removeFreeMountSubtree(d.surfaceMounts ?? [], sm.uid) });
       by('fitted').append(b);
     }
     input('name').value = d.name;
@@ -488,10 +723,94 @@ async function main() {
   const resize = () => stage.resize(canvas.clientWidth, canvas.clientHeight, Math.min(2, devicePixelRatio));
   new ResizeObserver(resize).observe(canvas);
   resize();
+  by('fit').draggable = true;
+  by('fit').title = '点击按预设装上，或直接拖到生物体表任意位置安装';
+  by('fit').ondragstart = (e) => {
+    e.dataTransfer?.setData('text/plain', 'organ:' + source.value);
+  };
   canvas.ondragover = (e) => e.preventDefault();
-  canvas.ondrop = (e) => {
+  canvas.ondrop = async (e) => {
     e.preventDefault();
-    const k = e.dataTransfer?.getData('text/plain') as Organ;
+    const raw = e.dataTransfer?.getData('text/plain') ?? '';
+    if (raw.startsWith('organ:')) {
+      const [sourceId, partCode] = raw.slice(6).split('/');
+      const hit = stage.surfaceHit(e.clientX, e.clientY);
+      if (!sourceId || !partCode || !hit) {
+        note('请将零件拖放到生物身体表面');
+        return;
+      }
+      try {
+        const donor = await ensurePreloadedDonor(sourceId);
+        const tmpl = buildUniversalPartTemplate(donor, partCode);
+        const snapped = resolveSurfaceSnap(
+          hit.point,
+          hit.normal,
+          tmpl.axis,
+          {
+            width: bboxCenterSnapWidth(-tmpl.widthX * 0.5, tmpl.widthX * 0.5),
+            scale: d.size,
+            preferMidline: prefersMidline(partCode),
+            allowCenter: true,
+          },
+          { parentCentered: true, forceAsymmetric: e.shiftKey },
+        );
+        const embed = calibratedFreeEmbed(d.length * 2.2, tmpl.extent * d.size, partCode);
+        const primaryUid = nextFreeMountUid('diy');
+        const mirrorUid =
+          snapped.mirrorPoint && snapped.mirrorNormal && snapped.mirrorRotation
+            ? nextFreeMountUid('diy')
+            : undefined;
+        const added: FreeMountSpec[] = [
+          {
+            uid: primaryUid,
+            sourceId,
+            partCode,
+            donorSlot: tmpl.slotIndex,
+            parentUid: 'body',
+            mirrorUid,
+            centered: snapped.centered,
+            asymmetric: e.shiftKey && !snapped.centered ? true : undefined,
+            mirrored: false,
+            position: [snapped.point.x, snapped.point.y, snapped.point.z],
+            normal: [snapped.normal.x, snapped.normal.y, snapped.normal.z],
+            rotation: [snapped.rotation.x, snapped.rotation.y, snapped.rotation.z, snapped.rotation.w],
+            scale: d.size,
+            morphGain: tmpl.defaultGain,
+            embedDepth: embed,
+          },
+        ];
+        if (mirrorUid && snapped.mirrorPoint && snapped.mirrorNormal && snapped.mirrorRotation) {
+          added.push({
+            uid: mirrorUid,
+            sourceId,
+            partCode,
+            donorSlot: tmpl.slotIndex,
+            parentUid: 'body',
+            mirrorUid: primaryUid,
+            centered: false,
+            mirrored: true,
+            position: [snapped.mirrorPoint.x, snapped.mirrorPoint.y, snapped.mirrorPoint.z],
+            normal: [snapped.mirrorNormal.x, snapped.mirrorNormal.y, snapped.mirrorNormal.z],
+            rotation: [
+              snapped.mirrorRotation.x,
+              snapped.mirrorRotation.y,
+              snapped.mirrorRotation.z,
+              snapped.mirrorRotation.w,
+            ],
+            scale: d.size,
+            morphGain: tmpl.defaultGain,
+            embedDepth: embed,
+          });
+        }
+        tmpl.geometry.dispose();
+        edit({ surfaceMounts: [...(d.surfaceMounts ?? []), ...added] });
+        audio.playAttach();
+      } catch {
+        note('该零件暂无法贴体安装');
+      }
+      return;
+    }
+    const k = raw as Organ;
     if (parts.includes(k)) organ(k, true);
   };
   const pointers = new Map<number, [number, number]>();
@@ -501,6 +820,14 @@ async function main() {
     pinch = 0;
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
+    if (testDrive.isActive) {
+      testDrive.onPointerDown(e);
+      pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      coasting = 0;
+      raise = false;
+      if (pointers.size > 1) pinch = gap();
+      return;
+    }
     if (painting && !e.shiftKey) {
       if (inkPointer < 0) {
         inkPointer = e.pointerId;
@@ -559,6 +886,7 @@ async function main() {
           return;
         }
         pointers.delete(e.pointerId);
+        if (testDrive.isActive && testDrive.onPointerUp(e)) return;
         apply();
         raise = false;
       };
@@ -602,20 +930,38 @@ async function main() {
     if (!painting) elapsed += dt * rate;
     if (!pointers.size) {
       coasting *= Math.exp(-dt * 10);
-      yaw += coasting;
+      yaw += coasting + (engineSettings.turntable && !testDrive.isActive ? dt * 0.42 : 0);
     }
     if (pending) {
       const draft = !!before;
       const signature = JSON.stringify(d) + (draft ? 'draft' : '');
-      if (signature !== lastBuilt) stage.build(d, draft);
+      if (signature !== lastBuilt) {
+        const t0 = performance.now();
+        stage.build(d, draft);
+        lastBuildMs = performance.now() - t0;
+      }
       lastBuilt = signature;
       pending = false;
     }
     if (!painting) moving += ((playing ? 1 : 0) - moving) * (1 - Math.exp(-dt * 14));
-    const delta = painting ? 0 : dt * rate * 1.28 * moving;
+    let activeAction: Action = action;
+    let activeMotion = moving;
+    if (testDrive.isActive) {
+      const res = testDrive.step(dt, yaw);
+      stage.model.position.set(res.x, 0, res.z);
+      stage.model.rotation.y = res.heading;
+      arenaFocusX += (res.x - arenaFocusX) * Math.min(1, dt * 7);
+      arenaFocusZ += (res.z - arenaFocusZ) * Math.min(1, dt * 7);
+      activeAction =
+        res.mode === 'roar' || res.mode === 'dance' || res.mode === 'happy' || res.mode === 'run'
+          ? (res.mode as Action)
+          : 'walk';
+      activeMotion = res.mode === 'rest' ? 0 : res.mode === 'run' ? 1.25 : 1;
+    }
+    const delta = painting ? 0 : dt * rate * 1.28 * activeMotion;
     if (playing && !painting) actionTime += dt * rate;
     phase += delta;
-    if (action === 'walk') travel += (delta * strideLength(d)) / duty(d);
+    if (!testDrive.isActive && activeAction === 'walk') travel += (delta * strideLength(d)) / duty(d);
     const q: Shot = {
       time: elapsed,
       cycles: phase,
@@ -623,16 +969,25 @@ async function main() {
       pitch,
       distance: stage.framing() * zoom,
       target: (hipHeight(d) + 0.125 + 0.41 * d.lift) * stage.model.scale.y,
-      motion: moving,
-      action,
+      focusX: testDrive.isActive ? arenaFocusX : 0,
+      focusZ: testDrive.isActive ? arenaFocusZ : 0,
+      motion: activeMotion,
+      action: activeAction,
       actionTime,
-      travel,
+      travel: testDrive.isActive ? 0 : travel,
       rig,
       look: 0.19 * Math.sin(yaw),
     };
     stage.animal.coat.mesh.material.wireframe = wire;
     count = stage.draw(q);
-    by('state').textContent = painting ? '绘制中' : !playing ? '观察中' : count + ' 足着地';
+    engineSettings.tick(dt);
+    by('state').textContent = testDrive.isActive
+      ? '试演场漫游'
+      : painting
+        ? '绘制中'
+        : !playing
+          ? '观察中'
+          : count + ' 足着地';
     if (schedule) requestAnimationFrame(draw);
   }
   refresh();
@@ -641,7 +996,9 @@ async function main() {
 }
 const diy =
   params.has('diy') || params.has('sample') || params.has('cinema') || location.hash.startsWith('#dna=');
-const launch = diy ? main() : import('./roster').then((m) => m.run(canvas));
+const launch = params.has('math')
+  ? import('./math/room').then((m) => m.openRoom(canvas))
+  : diy ? main() : import('./roster').then((m) => m.run(canvas));
 launch.catch((err) => {
   console.error(err);
   by('app').textContent = '启动失败，请检查是否安装依赖并启用 WebGL 2。';

@@ -8,7 +8,10 @@ import { atelier, panel } from './atelier';
 import { readCreation, type Creation } from '../../../packages/creature-runtime/src/document';
 import { snapshot } from '../../../packages/creature-runtime/src/skin';
 import { boneEditor, bonePanel } from './bone-editor';
+import { limbEditor } from './limb-editor';
 import { framing } from './focus';
+import { arenaBarHtml, TestDriveController } from './test-drive';
+import { EngineSettingsController } from './engine-settings';
 import './roster.css';
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -24,7 +27,7 @@ export async function run(canvas: HTMLCanvasElement) {
     'beforeend',
     `
  <header><div class="brand"><img src="./sprig.svg" alt="">MonsterWorld <b>OPEN</b></div>
- <a class="switchApp" href="?diy=1">自由塑形</a>
+ <div class="modeLinks"><a class="switchApp" href="?diy=1">自由塑形</a><a class="switchApp toMath" target="_blank" rel="noopener" href="?math=1">演算室</a><button id="arenaToggle" aria-pressed="false" title="进入试演场自由行走">试演场</button></div>
  <div class="actions"><button id="open">导入</button><button id="photo" aria-label="拍照">${icon('still')}<span>拍照</span></button><button id="share" aria-label="保存">${icon('save')}<span>保存</span></button></div></header>
  <aside>
  <div class="caption">CREATURE ATLAS <i>201</i></div>
@@ -49,6 +52,7 @@ export async function run(canvas: HTMLCanvasElement) {
  <div id="world-info"><i></i><strong id="info"></strong><span id="state"></span></div>
  <button id="portrait" aria-pressed="false" title="双击身体可对焦该处">头部特写</button>
  <div id="shapeControls" hidden><button id="side">侧面</button><button id="front">正面</button><button id="top">俯视</button><button id="poseTest">试走</button></div>
+ ${arenaBarHtml}
  <div id="tray"><button id="prev" title="上一只">‹</button><select id="actions" aria-label="动作"></select><button id="run" aria-label="暂停">${icon('stop')}</button><button id="speed">1×</button><button id="next" title="下一只">›</button></div>
  <div class="hint">拖动旋转 · 滚轮缩放 · 双击局部特写</div>
  <div id="message" role="status"></div>`,
@@ -64,7 +68,12 @@ export async function run(canvas: HTMLCanvasElement) {
     time = 0,
     rate = 1,
     last = performance.now(),
-    mode: Mode = 'rest';
+    lastDt = 0.016,
+    mode: Mode = 'rest',
+    arenaBaseX = 0,
+    arenaBaseZ = 0,
+    arenaFocusX = 0,
+    arenaFocusZ = 0;
   let timer = 0;
   const note = (s: string) => {
     get('message').textContent = s;
@@ -96,13 +105,15 @@ export async function run(canvas: HTMLCanvasElement) {
   }
   get('portrait').onclick = () => focus(!portrait.enabled);
   canvas.ondblclick = (e) => {
-    if (!actor || actor.editing || get('brush').getAttribute('aria-pressed') === 'true') return;
+    if (!actor || get('brush').getAttribute('aria-pressed') === 'true') return;
+    if (bone.dblclick(e)) return;
+    if (actor.editing) return;
     if (portrait.pick(actor, e.clientX, e.clientY)) zoom = 1;
   };
   const bone = boneEditor(
     canvas,
     view.camera,
-    (s) => bench.reshape(s),
+    (s, label) => bench.reshape(s, label),
     (key) => {
       yaw = key === 'front' ? 0 : Math.PI * 0.5;
       pitch = key === 'top' ? 1.3 : 0.075;
@@ -115,7 +126,85 @@ export async function run(canvas: HTMLCanvasElement) {
       }
       button();
     },
+    {
+      get canUndo() {
+        return bench.canUndo;
+      },
+      get canRedo() {
+        return bench.canRedo;
+      },
+      undo: () => void bench.undo(),
+      redo: () => void bench.redo(),
+    },
   );
+  const limbUi = limbEditor(
+    canvas,
+    view.camera,
+    catalog,
+    (id) => bench.ensureDonor(id),
+    () => bone.currentStructure,
+    (s) => bone.previewExternal(s),
+    (s, label) => bone.applyExternal(s, label),
+    note,
+  );
+  bench.setHistoryListener(() => {
+    bone.syncFromActor();
+    limbUi.render();
+  });
+  const exitArena = () => {
+    root.classList.remove('arenaMode');
+    active(get('arenaToggle'), false);
+    if (actor) {
+      actor.group.position.x = arenaBaseX;
+      actor.group.position.z = arenaBaseZ;
+      actor.group.rotation.y = 0;
+    }
+    arenaFocusX = 0;
+    arenaFocusZ = 0;
+  };
+  const testDrive = new TestDriveController(canvas, view.camera, view.scene, exitArena, note);
+  const engineSettings = new EngineSettingsController({
+    scene: view.scene,
+    renderer: view.renderer,
+    canvas,
+    onMeshMode: (m) => actor?.setDisplayMeshMode(m),
+    getTelemetry: () => ({
+      boneCount: actor?.motion.rig.header.boneCount ?? 0,
+      vertexCount: actor?.mesh.geometry.attributes.position.count ?? 0,
+      triangleCount: Math.floor((actor?.mesh.geometry.index?.count ?? 0) / 3),
+      freeMountCount: actor?.freeMounts.length ?? 0,
+      editCount: Object.keys(bench.current?.edits ?? {}).length,
+      rebuildMs: actor?.lastRebuildMs ?? 0,
+    }),
+    note,
+  });
+  const enterArena = () => {
+    if (!actor) return;
+    bench.stop();
+    portrait.set(false);
+    bone.open(false);
+    bench.placement.setEnabled(false);
+    root.classList.remove('editingShape');
+    arenaBaseX = actor.group.position.x;
+    arenaBaseZ = actor.group.position.z;
+    arenaFocusX = 0;
+    arenaFocusZ = 0;
+    playing = true;
+    button();
+    root.classList.add('arenaMode');
+    active(get('arenaToggle'), true);
+    testDrive.enter();
+    const clearance = actor.checkDynamicClearance(['walk', 'run']);
+    if (clearance.warnings.length) note(clearance.warnings[0]!);
+  };
+  get('arenaToggle').onclick = () => {
+    if (testDrive.isActive) {
+      testDrive.leave();
+      exitArena();
+    } else {
+      enterArena();
+    }
+  };
   function tab(k: string) {
     if (k === 'shape' && !bone.opened) {
       portrait.set(false);
@@ -124,6 +213,7 @@ export async function run(canvas: HTMLCanvasElement) {
       zoom = 1;
     }
     bone.open(k === 'shape');
+    bench.placement.setEnabled(k === 'organs');
     root.classList.toggle('editingShape', k === 'shape');
     if (k !== 'paint') bench.stop();
     for (const key of ['list', 'shape', 'organs', 'motion', 'paint']) {
@@ -218,16 +308,22 @@ export async function run(canvas: HTMLCanvasElement) {
         return;
       }
       enter();
+      if (testDrive.isActive) {
+        testDrive.leave();
+        exitArena();
+      }
       actor?.dispose();
       actor = candidate;
+      if (engineSettings.meshMode !== 'native') actor.setDisplayMeshMode(engineSettings.meshMode);
       bone.reset(actor);
+      limbUi.reset(actor);
       portrait.set(false);
       zoom = 1;
       chosen = id;
       view.model.add(actor.group);
       get('animalName').textContent = row.name;
       get('info').textContent = id + ' · ' + row.mounts + ' 个安装位';
-      get('state').textContent = data.header.boneCount + ' 骨';
+      get('state').textContent = '原生体表';
       // Preserve the opening preset on reload. It belongs only to the first specimen.
       if (req !== 1 || param.get('species') !== id) history.replaceState(null, '', '?species=' + id);
       list();
@@ -269,6 +365,23 @@ export async function run(canvas: HTMLCanvasElement) {
   };
   window.onkeydown = (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) void bench.redo();
+      else void bench.undo();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      void bench.redo();
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (bench.placement.deleteSelected()) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (e.key === ' ' && e.target === document.body) {
       e.preventDefault();
       get('run').click();
@@ -339,16 +452,28 @@ export async function run(canvas: HTMLCanvasElement) {
   const drag = new Map<number, { x: number; y: number }>();
   canvas.onpointerdown = (e) => {
     canvas.setPointerCapture(e.pointerId);
-    if (bone.down(e) || bench.down(e)) return;
-    drag.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  };
-  canvas.onpointermove = (e) => {
-    if (bone.move(e)) return;
-    const p = drag.get(e.pointerId);
-    if (!p) {
-      bench.move(e);
+    if (testDrive.isActive) {
+      testDrive.onPointerDown(e);
+      drag.set(e.pointerId, { x: e.clientX, y: e.clientY });
       return;
     }
+    if (limbUi.down(e) || bone.down(e) || bench.down(e)) return;
+    drag.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  };
+  window.addEventListener('pointermove', (e) => {
+    if (bench.placement.active) bench.placement.move(e);
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (bench.placement.active) bench.placement.up(e);
+  });
+  window.addEventListener('pointercancel', (e) => {
+    if (bench.placement.active) bench.placement.up(e);
+  });
+  canvas.onpointermove = (e) => {
+    if (limbUi.move(e) || bone.move(e)) return;
+    if (bench.move(e)) return;
+    const p = drag.get(e.pointerId);
+    if (!p) return;
     if (drag.size === 1) {
       yaw -= (e.clientX - p.x) * 0.007;
       pitch = Math.min(1.33, Math.max(-0.08, pitch + (e.clientY - p.y) * 0.005));
@@ -369,10 +494,13 @@ export async function run(canvas: HTMLCanvasElement) {
     canvas.onlostpointercapture =
       (e) => {
         drag.delete(e.pointerId);
+        if (testDrive.isActive && testDrive.onPointerUp(e)) return;
+        limbUi.up(e);
         bone.up(e);
         bench.up(e);
       };
   canvas.onwheel = (e) => {
+    if (bone.wheel(e)) return;
     e.preventDefault();
     zoom = T.MathUtils.clamp(zoom * Math.exp(0.001 * e.deltaY), 0.46, 2);
   };
@@ -395,18 +523,36 @@ export async function run(canvas: HTMLCanvasElement) {
     setMode(param.get('action') as Mode);
   function draw() {
     if (!actor) return;
-    actor.play(mode, time);
-    const state =
-      actor.motion.rig.header.boneCount +
-      ' 骨' +
-      (actor.structure.support ? ' · ' + actor.legs.length + ' 足' : '');
+    if (engineSettings.turntable && !drag.size && !testDrive.isActive && !actor.editing) {
+      yaw += lastDt * 0.42;
+    }
+    let activeMode: Mode = mode;
+    if (testDrive.isActive) {
+      const res = testDrive.step(lastDt, yaw);
+      activeMode = res.mode;
+      actor.group.position.x = arenaBaseX + res.x;
+      actor.group.position.z = arenaBaseZ + res.z;
+      actor.group.rotation.y = res.heading;
+      arenaFocusX += (res.x - arenaFocusX) * Math.min(1, lastDt * 7);
+      arenaFocusZ += (res.z - arenaFocusZ) * Math.min(1, lastDt * 7);
+    }
+    actor.play(activeMode, time);
+    const state = testDrive.isActive
+      ? `试演场 · ${activeMode === 'run' ? '奔跑' : activeMode === 'walk' ? '漫步' : activeMode === 'roar' ? '战吼' : activeMode === 'dance' ? '起舞' : '待机'}`
+      : (actor.isImplicitCore ? '隐式体表' : '原生体表') +
+        (actor.structure.support ? ' · ' + actor.legs.length + ' 足' : '');
     if (get('state').textContent !== state) get('state').textContent = state;
-    const duration = actor.motion.duration(mode);
+    const duration = actor.motion.duration(activeMode);
     input('progress').value = String(Math.floor(((time / duration) % 1) * 1000));
     get('timing').textContent = (time % duration).toFixed(2) + ' / ' + duration.toFixed(2) + ' s';
-    if (actor.fur?.mesh.visible) actor.fur.lod.setVisible(actor.fur.count * Math.min(1, 1 / zoom ** 2));
+    if (actor.fur?.mesh.visible)
+      actor.fur.lod.setVisible(
+        actor.fur.count *
+          Math.min(1, Math.max(0.68, 1 / Math.pow(zoom, 0.75))) *
+          (actor.furStyle?.lodScale ?? 1),
+      );
     const aspect = view.camera.aspect;
-    const viewPoint = portrait.target(actor, aspect);
+    const viewPoint = testDrive.isActive ? undefined : portrait.target(actor, aspect);
     const h = actor.height,
       D = (viewPoint?.distance ?? Math.max(6.8, 5.1 + h * 1.25, 9.85 / aspect)) * zoom;
     view.draw(
@@ -417,17 +563,23 @@ export async function run(canvas: HTMLCanvasElement) {
         pitch,
         distance: D,
         target: actor.target,
+        focusX: testDrive.isActive ? arenaFocusX : 0,
+        focusZ: testDrive.isActive ? arenaFocusZ : 0,
         aim: viewPoint?.aim,
         rig: false,
         motion: 0,
-        travel: !actor.editing && (mode === 'walk' || mode === 'run') ? time * 1.34 : 0,
+        travel: !testDrive.isActive && !actor.editing && (activeMode === 'walk' || activeMode === 'run') ? time * 1.34 : 0,
       },
       actor.feet,
     );
     bone.update();
+    limbUi.update(bone.opened && !bone.posing);
+    bench.placement.update();
+    engineSettings.tick(lastDt);
   }
   function frame(now: number) {
-    if (playing && !actor?.editing) time += Math.min(0.045, Math.max(0, (now - last) / 1000)) * rate;
+    lastDt = Math.min(0.045, Math.max(0, (now - last) / 1000));
+    if (playing && !actor?.editing) time += lastDt * rate;
     last = now;
     draw();
     requestAnimationFrame(frame);
@@ -438,6 +590,8 @@ export async function run(canvas: HTMLCanvasElement) {
         load,
         bench,
         bone,
+        testDrive,
+        engineSettings,
         get actor() {
           return actor;
         },

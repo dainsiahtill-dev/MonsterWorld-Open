@@ -23,9 +23,24 @@ import {
 } from './structure';
 import { detailColour, detailSource, bindSurface } from './detail';
 import { transformPointByDqsBone } from './TrueDqsPacker';
-import { ContactError } from './clearance';
+import { ContactError, checkDynamicGaitClearance, type DynamicClearanceReport } from './clearance';
+import { applyDisplayMeshMode, type DisplayMeshMode } from './engine-runtime';
+import {
+  applySkinPaintLayers,
+  defaultFurStyle,
+  defaultSkinLayers,
+  isDefaultFurStyle,
+  isDefaultSkinLayers,
+  type FurStyleSpec,
+  type SkinPaintLayersSpec,
+} from './skinpaint-layers';
 import { changeSupport } from './limbs';
 import { BoneTexture, snapshot } from './skin';
+import { computeSpineLocks, defaultSpineGraph } from './spine-graph';
+import type { HybridPacket } from './hybrid-body';
+import type { FreeMountSpec } from './free-mount';
+import { discoverLimbMembers, type DetectedLimbMember } from './limb-sculpt';
+import { FlatBVH } from '../../engine-math/src/FlatBVH';
 
 const base = import.meta.env?.BASE_URL ?? './';
 async function request(path: string) {
@@ -187,9 +202,10 @@ export function materialFor(a: Packet) {
 }
 export class RosterModel {
   group = new T.Group();
-  data: Packet;
+  data: HybridPacket;
   readonly source: Packet;
   readonly frame: Anatomy;
+  readonly limbMembers: DetectedLimbMember[];
   structure = neutral();
   shapePlan: Plan;
   draft?: Plan;
@@ -201,7 +217,35 @@ export class RosterModel {
   }
   get handles() {
     const q = this.editingFrame;
-    return this.source.header.rigTags!.spineBones.map((i) => this.frame.bones[i].clone().add(q.shifts[i]));
+    if (q.curve) return q.curve.points.map((p) => p.clone());
+    return this.source.header.rigTags!.spineBones.map((i) => this.frame.bones[i]!.clone().add(q.shifts[i]!));
+  }
+  get spineRadii() {
+    const q = this.editingFrame;
+    if (q.curve) return q.curve.radii.slice();
+    return Array.from({ length: this.frame.spine.length }, () => 1);
+  }
+  get spineLocks() {
+    const active = this.draftStructure?.spineGraph ?? this.structure.spineGraph ?? defaultSpineGraph(this.frame.spine.length);
+    return computeSpineLocks(active, this.frame);
+  }
+  get isImplicitCore() {
+    return Boolean(this.data.implicitCore);
+  }
+  get limbJointHandles() {
+    const q = this.editingFrame;
+    return this.limbMembers.map((m) => ({
+      role: m.role,
+      pair: m.pair,
+      side: m.side,
+      terminalCode: m.terminalCode,
+      joints: [
+        ...m.shaftBones.map((b) => this.frame.bones[b]!.clone().add(q.shifts[b]!)),
+        ...(m.terminalBones.length
+          ? [this.frame.bones[m.terminalBones[0]!]!.clone().add(q.shifts[m.terminalBones[0]!]!)]
+          : []),
+      ],
+    }));
   }
   get legHandles() {
     const pins = this.frame.legs
@@ -230,20 +274,26 @@ export class RosterModel {
     this.draft = undefined;
     this.draftStructure = undefined;
   }
-  reshape(s: Structure, edits: Edits, sources: Map<string, Packet>, marks: Mark[]) {
+  reshape(
+    s: Structure,
+    edits: Edits,
+    sources: Map<string, Packet>,
+    marks: Mark[],
+    freeMounts: readonly FreeMountSpec[] = this.freeMounts,
+  ) {
     validateShape(s);
     if (s.support !== undefined && !this.frame.legs.length) throw Error('此体型没有可复制的支撑链');
     for (const gain of [1, 0.84, 0.54, 0.28, 0.11]) {
       const attempt = gain === 1 ? s : attenuate(s, gain);
       const frame = plan(this.frame, attempt);
       if (gain < 1) frame.cuts.push('为保持器官间距，已应用 ' + Math.round(gain * 100) + '% 的形变');
-      const model = newBind(this.frame, attempt, frame);
+      const model = newBind(this.frame, attempt, frame, sources);
       const base = rawGeometry(model);
       base.setAttribute('mwJoint', new T.Uint8BufferAttribute(model.bones, 4));
       base.setAttribute('mwWeight', new T.BufferAttribute(model.colors, 4));
       const wardrobe = new Wardrobe(model, base, this.source);
       try {
-        if (this.install(wardrobe, model, attempt, frame, edits, sources, marks)) return;
+        if (this.install(wardrobe, model, attempt, frame, edits, sources, marks, freeMounts)) return;
         wardrobe.dispose();
       } catch (e) {
         wardrobe.dispose();
@@ -262,12 +312,21 @@ export class RosterModel {
   wardrobe: Wardrobe;
   rig: ReturnType<typeof skeleton>;
   fur?: ReturnType<typeof fleece>;
+  furStyle: FurStyleSpec = defaultFurStyle();
+  skinLayers: SkinPaintLayersSpec = defaultSkinLayers();
+  displayMeshMode: DisplayMeshMode = 'native';
+  private sourceGeometry?: T.BufferGeometry;
+  private baseColors?: Float32Array;
   brush?: Brush;
+  freeMounts: FreeMountSpec[] = [];
+  private bindBvh?: FlatBVH;
+  lastRebuildMs = 0;
   time = 0;
   mode: Mode = 'rest';
   constructor(data: Packet) {
     this.data = this.source = data;
     this.frame = anatomy(data);
+    this.limbMembers = discoverLimbMembers(this.frame);
     this.shapePlan = plan(this.frame, this.structure);
     this.motion = motionTrack(data);
     this.skin = new BoneTexture(this.motion.palette);
@@ -277,6 +336,8 @@ export class RosterModel {
     this.skin.attach(this.mesh, data.bones, data.colors);
     this.wardrobe = new Wardrobe(data, this.mesh.geometry.clone());
     bindSurface(this.mesh.geometry, this.source);
+    this.sourceGeometry = this.mesh.geometry;
+    this.baseColors = (this.mesh.geometry.attributes.color.array as Float32Array).slice();
     this.rig = skeleton(data.header, this.motion);
     this.group.add(this.mesh, this.rig.helper);
     this.setFur(
@@ -291,9 +352,62 @@ export class RosterModel {
     this.group.position.set(-center(0) * this.scale, 0, -center(2) * this.scale);
     this.play('rest', 0);
   }
-  setFur(enable: boolean) {
-    if (enable && !this.fur) this.fur = fleece(this.mesh, this.data.header.span, undefined, this.data);
+  setFur(enable: boolean, style?: FurStyleSpec) {
+    if (style) {
+      const changed = JSON.stringify(style) !== JSON.stringify(this.furStyle);
+      this.furStyle = structuredClone(style);
+      if (changed && this.fur) {
+        this.fur.dispose();
+        this.fur = undefined;
+      }
+    }
+    const activeStyle = isDefaultFurStyle(this.furStyle) ? undefined : this.furStyle;
+    if (enable && !this.fur) this.fur = fleece(this.mesh, this.data.header.span, undefined, this.data, undefined, activeStyle);
     if (this.fur) this.fur.mesh.visible = enable;
+  }
+  setDisplayMeshMode(mode: DisplayMeshMode) {
+    if (mode === this.displayMeshMode) return;
+    this.displayMeshMode = mode;
+    const src = this.sourceGeometry;
+    if (!src) return;
+    if (this.mesh.geometry !== src) {
+      this.mesh.geometry.dispose();
+    }
+    this.mesh.geometry = mode === 'native' ? src : applyDisplayMeshMode(src, mode);
+    this.bindBvh = undefined;
+  }
+  setSkinLayers(layers: SkinPaintLayersSpec, marks: Mark[] = []) {
+    this.skinLayers = structuredClone(layers);
+    const targetGeo = this.sourceGeometry ?? this.mesh.geometry;
+    const colAttr = targetGeo.attributes.color as T.BufferAttribute | undefined;
+    if (colAttr && this.baseColors && colAttr.array.length === this.baseColors.length) {
+      (colAttr.array as Float32Array).set(this.baseColors);
+      colAttr.needsUpdate = true;
+    }
+    applySkinPaintLayers(targetGeo, this.coat.m, this.skinLayers, this.data.header);
+    if (this.displayMeshMode !== 'native' && this.sourceGeometry) {
+      if (this.mesh.geometry !== this.sourceGeometry) this.mesh.geometry.dispose();
+      this.mesh.geometry = applyDisplayMeshMode(this.sourceGeometry, this.displayMeshMode);
+    }
+    this.brush = undefined;
+    this.replay(marks);
+    this.fur?.dye();
+  }
+  checkDynamicClearance(modesToCheck: readonly ('walk' | 'run')[] = ['walk', 'run']): DynamicClearanceReport {
+    const saved = this.motion.palette.slice();
+    try {
+      return checkDynamicGaitClearance(
+        this.data,
+        this.mesh.geometry,
+        (m, ph) => {
+          this.motion.pose(m, ph);
+          return this.motion.palette;
+        },
+        modesToCheck,
+      );
+    } finally {
+      this.motion.palette.set(saved);
+    }
   }
   getBrush() {
     return (this.brush ??= new Brush(this.mesh.geometry, this.data.header.span));
@@ -302,23 +416,109 @@ export class RosterModel {
     if (!marks.length && !this.brush) return;
     const brush = this.getBrush();
     brush.reset();
-    for (const s of marks) brush.stamp(s);
+    const reprojected = Boolean(this.data.implicitCore);
+    for (const s of marks) {
+      if (reprojected && !s.slot && s.pos) {
+        const mapped = brush.project(s, new T.Vector3(s.pos[0], s.pos[1], s.pos[2]));
+        if (mapped) {
+          brush.stamp(mapped);
+          continue;
+        }
+      }
+      brush.stamp(s);
+    }
     this.fur?.dye();
   }
-  apply(edits: Edits, sources: Map<string, Packet>, marks: Mark[]) {
-    this.install(this.wardrobe, this.data, this.structure, this.shapePlan, edits, sources, marks);
+  apply(
+    edits: Edits,
+    sources: Map<string, Packet>,
+    marks: Mark[],
+    freeMounts: readonly FreeMountSpec[] = this.freeMounts,
+  ) {
+    this.install(this.wardrobe, this.data, this.structure, this.shapePlan, edits, sources, marks, freeMounts);
+  }
+  /** Raycast bind-space surface (excluding optional mount UIDs) for zero-drift drag-drop placement. */
+  pickBindSurface(
+    localRay: T.Ray,
+    excludeUids?: ReadonlySet<string>,
+  ): { point: T.Vector3; normal: T.Vector3; parentUid: string; triangleIndex: number } | undefined {
+    const g = this.mesh.geometry;
+    const pos = g.attributes.position.array as Float32Array;
+    const idx = g.index!.array;
+    const ranges = (g.userData.freeMountRanges ?? []) as {
+      uid: string;
+      vertStart: number;
+      vertEnd: number;
+      triStart: number;
+      triEnd: number;
+    }[];
+    let bvh = this.bindBvh;
+    if (excludeUids?.size) {
+      const kept: number[] = [];
+      for (let t = 0; t < idx.length / 3; t++) {
+        const owner = ranges.find((r) => t >= r.triStart && t < r.triEnd);
+        if (owner && excludeUids.has(owner.uid)) continue;
+        kept.push(idx[3 * t]!, idx[3 * t + 1]!, idx[3 * t + 2]!);
+      }
+      if (!kept.length) return undefined;
+      bvh = FlatBVH.build(pos, new Uint32Array(kept));
+      const hit = bvh.intersectRay(localRay);
+      if (!hit) return undefined;
+      const i0 = bvh.indices[hit.triangleIndex * 3]!,
+        i1 = bvh.indices[hit.triangleIndex * 3 + 1]!,
+        i2 = bvh.indices[hit.triangleIndex * 3 + 2]!;
+      const normal = T.Triangle.getNormal(
+        new T.Vector3().fromArray(pos, 3 * i0),
+        new T.Vector3().fromArray(pos, 3 * i1),
+        new T.Vector3().fromArray(pos, 3 * i2),
+        new T.Vector3(),
+      ).normalize();
+      if (normal.dot(localRay.direction) > 0) normal.negate();
+      const owner = ranges.find((r) => i0 >= r.vertStart && i0 < r.vertEnd);
+      return {
+        point: hit.point.clone(),
+        normal,
+        parentUid: owner?.uid ?? 'body',
+        triangleIndex: hit.triangleIndex,
+      };
+    }
+    if (!bvh) {
+      bvh = FlatBVH.build(pos, new Uint32Array(idx));
+      this.bindBvh = bvh;
+    }
+    const hit = bvh.intersectRay(localRay);
+    if (!hit) return undefined;
+    const i0 = bvh.indices[hit.triangleIndex * 3]!,
+      i1 = bvh.indices[hit.triangleIndex * 3 + 1]!,
+      i2 = bvh.indices[hit.triangleIndex * 3 + 2]!;
+    const normal = T.Triangle.getNormal(
+      new T.Vector3().fromArray(pos, 3 * i0),
+      new T.Vector3().fromArray(pos, 3 * i1),
+      new T.Vector3().fromArray(pos, 3 * i2),
+      new T.Vector3(),
+    ).normalize();
+    if (normal.dot(localRay.direction) > 0) normal.negate();
+    const owner = ranges.find((r) => hit.triangleIndex >= r.triStart && hit.triangleIndex < r.triEnd);
+    return {
+      point: hit.point.clone(),
+      normal,
+      parentUid: owner?.uid ?? 'body',
+      triangleIndex: hit.triangleIndex,
+    };
   }
   private install(
     wardrobe: Wardrobe,
-    model: Packet,
+    model: HybridPacket,
     s: Structure,
     frame: Plan,
     edits: Edits,
     sources: Map<string, Packet>,
     marks: Mark[],
+    freeMounts: readonly FreeMountSpec[] = [],
   ) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const changed = wardrobe !== this.wardrobe;
-    const g = wardrobe.build(edits, sources, !isRest(s));
+    const g = wardrobe.build(edits, sources, !isRest(s), freeMounts, s, this.frame);
     if (
       changed &&
       !isRest(s) &&
@@ -334,8 +534,8 @@ export class RosterModel {
       g.dispose();
       throw new ContactError(conflict.part);
     }
-    bindSurface(g, this.source);
-    let extended: Packet | undefined;
+    bindSurface(g, this.source, model);
+    let extended: HybridPacket | undefined;
     try {
       if (s.support) extended = changeSupport(model, g, s.support / 2, s);
     } catch (e) {
@@ -371,14 +571,40 @@ export class RosterModel {
       g.index!.array,
     );
     this.warnings = [...this.shapePlan.cuts, ...(g.userData.adjustments ?? [])];
+    // Capture 3D bind points for existing marks before swapping core topology so brush ink survives WASM rebuilds.
+    const enrichedMarks = marks.length
+      ? marks.map((m) => {
+          if (m.pos || m.slot) return m;
+          try {
+            const pt = this.getBrush().point(m);
+            return { ...m, pos: [pt.x, pt.y, pt.z] as [number, number, number] };
+          } catch {
+            return m;
+          }
+        })
+      : marks;
     const hairy = !!this.fur?.mesh.visible;
     this.fur?.dispose();
     this.fur = undefined;
+    this.freeMounts = freeMounts.map((m) => structuredClone(m));
+    this.bindBvh = undefined;
+    if (this.sourceGeometry && this.sourceGeometry !== this.mesh.geometry) {
+      this.sourceGeometry.dispose();
+    }
     this.mesh.geometry.dispose();
+    this.sourceGeometry = g;
     this.mesh.geometry = g;
+    this.baseColors = (g.attributes.color.array as Float32Array).slice();
+    if (!isDefaultSkinLayers(this.skinLayers)) {
+      applySkinPaintLayers(g, this.coat.m, this.skinLayers, this.data.header);
+    }
     this.brush = undefined;
-    this.replay(marks);
+    this.replay(enrichedMarks);
+    if (this.displayMeshMode !== 'native') {
+      this.mesh.geometry = applyDisplayMeshMode(g, this.displayMeshMode);
+    }
     this.setFur(hairy);
+    this.lastRebuildMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
     return true;
   }
   get height() {
@@ -435,6 +661,9 @@ export class RosterModel {
     this.skin.dispose();
     this.coat.dispose();
     this.mesh.customDepthMaterial?.dispose();
+    if (this.sourceGeometry && this.sourceGeometry !== this.mesh.geometry) {
+      this.sourceGeometry.dispose();
+    }
     this.mesh.geometry.dispose();
   }
 }

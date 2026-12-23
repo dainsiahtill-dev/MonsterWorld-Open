@@ -3,7 +3,10 @@ import { evaluateLifeAllometry } from '../../../packages/life-protocol/src/LifeG
 import { computeCalibratedEmbedDepth } from '../../../packages/creature-runtime/src/CreatureMountContract';
 import { SecondOrderVector3 } from '../../../packages/dqs-ik-gait/src/SecondOrderDynamics';
 import { available, extract, localOrgan } from '../../../packages/creature-runtime/src/sockets';
+import { freeMountMatrix } from '../../../packages/creature-runtime/src/free-mount';
+import { buildUniversalPartTemplate } from '../../../packages/creature-runtime/src/part-catalog';
 import { packet } from '../../../packages/creature-runtime/src/model';
+import type { Packet } from '../../../packages/creature-runtime/src/actors';
 import type { Design } from './design';
 import type { Field } from './field';
 import { geometry, group, V } from './shape';
@@ -11,11 +14,13 @@ import { face } from './skin';
 
 type Item = { geo: T.BufferGeometry; size: number; axis: T.Vector3 };
 const parts = new Map<string, Item[]>();
+const donorPackets = new Map<string, Packet>();
 export async function preload(d: Design) {
   for (const ref of d.fitted ?? []) {
     if (parts.has(ref)) continue;
     const [id, k] = ref.split('/'),
-      data = await packet(id);
+      data = donorPackets.get(id) ?? (await packet(id));
+    donorPackets.set(id, data);
     const target = available(data).find((s) => s.code === k);
     if (!target) throw Error('该零件无法拆开');
     parts.set(
@@ -26,6 +31,16 @@ export async function preload(d: Design) {
       }),
     );
   }
+  for (const sm of d.surfaceMounts ?? []) {
+    if (!donorPackets.has(sm.sourceId)) donorPackets.set(sm.sourceId, await packet(sm.sourceId));
+  }
+}
+export function getPreloadedDonor(id: string): Packet | undefined {
+  return donorPackets.get(id);
+}
+export async function ensurePreloadedDonor(id: string): Promise<Packet> {
+  if (!donorPackets.has(id)) donorPackets.set(id, await packet(id));
+  return donorPackets.get(id)!;
 }
 // Solve the actual zero surface along a ray from inside the intended
 // anatomical volume. Anchor depth is independent of terminal organ size.
@@ -110,6 +125,43 @@ export function grafts(d: Design, field: Field, body: T.Group, head: T.Group) {
         side,
         spring: new SecondOrderVector3(kind === 'W' ? 4 : 2.35, 0.77, 0.15),
       });
+    }
+  }
+  // Mount free surface-placed organs (supports arbitrary surface points, midline snap, mirror & morphGain)
+  for (const sm of d.surfaceMounts ?? []) {
+    const donor = donorPackets.get(sm.sourceId);
+    if (!donor) continue;
+    try {
+      const tmpl = buildUniversalPartTemplate(donor, sm.partCode, sm.morphGain, sm.donorSlot);
+      const isHead = sm.position[2] > 0.6 * d.length && sm.position[1] > 0.15;
+      const parentGroup = isHead ? head : body;
+      const node = group(parentGroup);
+      node.userData.surfaceMountUid = sm.uid;
+      const mat = freeMountMatrix(sm);
+      if (isHead) {
+        const invHead = new T.Matrix4().makeTranslation(-center.x, -center.y, -center.z);
+        mat.premultiply(invHead);
+      }
+      const pos = V(),
+        quat = new T.Quaternion(),
+        scl = V();
+      mat.decompose(pos, quat, scl);
+      node.position.copy(pos);
+      node.quaternion.copy(quat);
+      node.scale.copy(scl);
+      const geo = tmpl.geometry;
+      if (sm.mirrored && geo.index) {
+        const idx = geo.index.array;
+        for (let i = 0; i < idx.length; i += 3) {
+          const tmp = idx[i]!;
+          (idx as Uint16Array | Uint32Array)[i] = idx[i + 2]!;
+          (idx as Uint16Array | Uint32Array)[i + 2] = tmp;
+        }
+        geo.index.needsUpdate = true;
+      }
+      geometry(node, geo);
+    } catch {
+      // Skip unresolved donor entry safely
     }
   }
   let previous = -1;

@@ -1,0 +1,461 @@
+#app.math {
+  color-scheme: dark;
+  --ink: #eaf4ec;
+  --low: #9eb7b6;
+  --hair: #8dcdd222;
+  --acid: #ffcf73;
+  --cyan: #64e9c8;
+  width: 100%;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: #07171d;
+  color: var(--ink);
+  font-family: 'Microsoft YaHei', system-ui, sans-serif;
+}
+.math #viz-show {
+  isolation: isolate;
+  background: #07191f;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.math canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.math #world {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+}
+.math .v-head,
+.math .v-brand,
+.math .v-picks,
+.math .v-actions,
+.math .v-controls,
+.math .v-angle,
+.math .v-layers,
+.math #viz-legs,
+.math #viz-story,
+.math #viz-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.math .v-head,
+.math .v-tools {
+  position: relative;
+  z-index: 1;
+  padding: 0 clamp(15px, 2.5vw, 45px);
+  background: #091d22;
+}
+.math .v-head {
+  min-height: 68px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--hair);
+}
+.math .v-brand {
+  font-size: 19px;
+  text-decoration: none;
+  color: var(--ink);
+  font-weight: 700;
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+}
+.math .v-brand img {
+  width: 32px;
+  height: 32px;
+}
+.math .v-brand svg {
+  width: 15px;
+  margin-right: 3px;
+  color: var(--low);
+}
+.math button,
+.math select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  border: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  color: var(--low);
+  background: transparent;
+  cursor: pointer;
+  font:
+    600 13px/1.35 'Microsoft YaHei',
+    system-ui,
+    sans-serif;
+  border-radius: 8px;
+  white-space: nowrap;
+  transition:
+    color 0.2s,
+    background-color 0.2s;
+}
+.math svg {
+  width: 19px;
+  height: 19px;
+}
+.math select {
+  border: 1px solid #2b494d;
+  color: var(--ink);
+  padding: 6px 8px;
+  background: #112b30;
+  outline-offset: 3px;
+}
+.math button:hover:not(:disabled),
+.math select:hover {
+  background-color: #16383a;
+  color: var(--ink);
+}
+.math button:focus-visible,
+.math select:focus-visible,
+.math input:focus-visible {
+  outline: 2px solid var(--acid);
+  outline-offset: 2px;
+}
+.math button[aria-pressed='true'] {
+  color: var(--cyan);
+  background: #17413e;
+}
+.math #viz-legs,
+.math .v-angle {
+  gap: 1px;
+}
+.math #viz-legs {
+  margin-left: 9px;
+  padding: 0 3px;
+  background: #06161b;
+  border-radius: 8px;
+}
+.math #viz-legs button {
+  padding: 6px 10px;
+  min-height: 30px;
+  margin: 3px 0;
+}
+.math #viz-legs [aria-pressed='true'] {
+  background: #204846;
+  color: var(--cyan);
+}
+.math #viz-actor {
+  width: clamp(137px, 16vw, 215px);
+}
+.math #viz-mode {
+  width: 110px;
+}
+.math #viz-record {
+  border: 1px solid #ffce735e;
+  color: var(--acid);
+  padding-inline: 13px;
+}
+.math .v-tools {
+  border-top: 1px solid var(--hair);
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+.math .v-controls {
+  min-height: 65px;
+}
+.math #viz-play {
+  background: var(--acid);
+  color: #112730;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.math #viz-prev,
+.math #viz-next {
+  padding: 4px;
+}
+.math input[type='range'] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--acid);
+  margin: 0 12px;
+  height: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+.math #viz-clock {
+  font:
+    500 13px/1 Consolas,
+    monospace;
+  color: #c8dfd9;
+  white-space: nowrap;
+  min-width: 102px;
+}
+.math .v-angle {
+  padding-left: 13px;
+  margin-left: 10px;
+  border-left: 1px solid var(--hair);
+}
+.math .v-layers {
+  justify-content: space-between;
+  gap: 5px;
+}
+.math .v-layers button {
+  flex: 1;
+  min-height: 44px;
+  gap: 9px;
+  font-size: 14px;
+}
+.math .v-layers button[aria-pressed='true'] {
+  background: #153c3e;
+  color: #78f0cf;
+  box-shadow: inset 0 0 0 1px #77efc82b;
+}
+.math #viz-story {
+  justify-content: space-between;
+  margin: 0 auto;
+  width: max-content;
+  max-width: 100%;
+  gap: 32px;
+}
+.math #viz-close {
+  color: var(--acid);
+  border: 1px solid currentColor;
+}
+.math #viz-wait,
+.math #viz-tip,
+.math #viz-step {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0c2c32ee;
+  box-shadow: 0 7px 30px #02171b66;
+  border: 1px solid #74c4b94a;
+  border-radius: 9px;
+  padding: 9px 17px;
+  font-size: 13px;
+  text-align: center;
+}
+.math #viz-wait {
+  top: 48%;
+  pointer-events: none;
+}
+.math #viz-tip {
+  bottom: 18px;
+  pointer-events: none;
+}
+.math #viz-step {
+  transform: none;
+  left: 20px;
+  bottom: 137px;
+  font-size: 12px;
+  padding: 5px 12px;
+  min-height: 37px;
+}
+.math #viz-step button {
+  padding: 0 5px;
+  min-height: 23px;
+  color: var(--cyan);
+}
+.math #viz-step output {
+  color: var(--cyan);
+  font:
+    600 13px Consolas,
+    monospace;
+}
+.math #viz-step input {
+  width: 110px;
+  flex: none;
+  margin: 0 4px;
+}
+.math #viz-exit {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  display: none;
+  opacity: 0;
+}
+.math.stealth #viz-exit {
+  display: flex;
+}
+.math.stealth #viz-exit:hover,
+.math.stealth #viz-exit:focus-visible {
+  opacity: 1;
+}
+.math [hidden],
+.math.stealth .v-head,
+.math.stealth .v-tools,
+.math.stealth #viz-step {
+  display: none !important;
+}
+@media (max-width: 1020px) {
+  .math .v-head,
+  .math .v-tools {
+    padding-inline: 12px;
+  }
+  .math .v-layers button {
+    padding: 6px 1px;
+    flex-direction: column;
+    font-size: 12px;
+    gap: 3px;
+  }
+  .math .v-picks,
+  .math .v-actions {
+    gap: 4px;
+  }
+  .math #viz-legs {
+    margin-left: 4px;
+  }
+  .math #viz-legs button {
+    padding: 5px 7px;
+  }
+  .math .v-brand strong,
+  .math #viz-record span {
+    display: none;
+  }
+  .math #viz-step {
+    bottom: 143px;
+  }
+}
+@media (max-width: 760px) {
+  .math .v-head {
+    flex-wrap: wrap;
+    padding: 5px 10px 8px;
+    gap: 4px;
+  }
+  .math .v-brand {
+    font-size: 15px;
+    gap: 4px;
+  }
+  .math .v-brand strong {
+    display: inline;
+  }
+  .math .v-brand img {
+    width: 25px;
+    height: 25px;
+  }
+  .math .v-actions button,
+  .math #viz-record {
+    min-height: 31px;
+    padding: 4px 7px;
+  }
+  .math .v-picks {
+    width: 100%;
+    order: 3;
+  }
+  .math #viz-actor {
+    width: 33%;
+    flex: 1;
+  }
+  .math #viz-mode {
+    width: 21%;
+  }
+  .math #viz-legs button {
+    font-size: 11px;
+    min-height: 27px;
+    padding: 4px 5px;
+  }
+  .math select {
+    min-height: 32px;
+    font-size: 12px;
+    padding: 4px;
+  }
+  .math .v-tools {
+    padding: 0 7px calc(6px + env(safe-area-inset-bottom));
+  }
+  .math .v-controls {
+    min-height: 51px;
+    gap: 4px;
+  }
+  .math .v-controls input[type='range'] {
+    margin: 0 5px;
+  }
+  .math .v-angle {
+    display: none;
+  }
+  .math #viz-clock {
+    font-size: 11px;
+    min-width: 76px;
+  }
+  .math #viz-play {
+    height: 31px;
+    width: 31px;
+    min-height: 31px;
+  }
+  .math .v-layers {
+    gap: 1px;
+  }
+  .math .v-layers button {
+    font-size: 11px;
+    min-height: 43px;
+  }
+  .math .v-layers button svg {
+    width: 16px;
+    height: 16px;
+  }
+  .math #viz-step {
+    bottom: auto;
+    top: 91px;
+    left: auto;
+    right: 9px;
+    font-size: 11px;
+    padding: 4px 6px;
+    min-height: 26px;
+  }
+  .math #viz-step input {
+    width: clamp(36px, 14vw, 70px);
+  }
+  .math #viz-step {
+    gap: 4px;
+  }
+  .math #viz-step output,
+  .math #viz-step button {
+    font-size: 12px;
+  }
+  .math #viz-story {
+    font-size: 12px;
+    gap: 14px;
+  }
+}
+@media (max-height: 510px) and (orientation: landscape) {
+  .math .v-brand strong,
+  .math #viz-record span,
+  .math .v-layers svg {
+    display: none;
+  }
+  .math .v-head {
+    flex-wrap: nowrap;
+    min-height: 44px;
+    padding: 3px 8px;
+  }
+  .math .v-picks {
+    width: auto;
+    order: initial;
+  }
+  .math .v-tools {
+    padding-bottom: 2px;
+  }
+  .math .v-layers button {
+    min-height: 28px;
+    flex-direction: row;
+  }
+  .math .v-controls {
+    min-height: 40px;
+  }
+  .math #viz-play {
+    min-height: 30px;
+    height: 30px;
+    width: 30px;
+  }
+  .math #viz-step {
+    top: auto;
+    right: auto;
+    bottom: 80px;
+    left: 7px;
+  }
+}

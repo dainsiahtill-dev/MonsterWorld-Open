@@ -1,17 +1,27 @@
 import { modes, type Mode, type Catalog } from './actors';
 import { type Edits, validateEdit } from './sockets';
 import { type Mark, validMark } from './brush';
-
 import { validateShape, type Structure } from './structure';
+import { validateFreeMounts, type FreeMountSpec } from './free-mount';
+import {
+  validateFurStyle,
+  validateSkinLayers,
+  type FurStyleSpec,
+  type SkinPaintLayersSpec,
+} from './skinpaint-layers';
+
 export interface Creation {
   structure?: Structure;
-  schema: 'monsterworld.atlas/v1';
+  schema: 'monsterworld.atlas/v1' | 'monsterworld.atlas/v2';
   id: string;
   mode: Mode;
   finish: number;
   studioLight: boolean;
   edits: Edits;
+  freeMounts?: FreeMountSpec[];
   fur: boolean;
+  furStyle?: FurStyleSpec;
+  skinLayers?: SkinPaintLayersSpec;
   color: string;
   mix: number;
   gain: number;
@@ -26,7 +36,7 @@ export function readCreation(catalog: Catalog, value: unknown) {
     d.finish < 0 ||
     d.finish > 3 ||
     typeof d.studioLight !== 'boolean' ||
-    d.schema !== 'monsterworld.atlas/v1' ||
+    (d.schema !== 'monsterworld.atlas/v1' && d.schema !== 'monsterworld.atlas/v2') ||
     !modes.some(([m]) => m === d.mode) ||
     typeof d.fur !== 'boolean' ||
     !/^#[0-9a-f]{6}$/i.test(d.color) ||
@@ -52,6 +62,11 @@ export function readCreation(catalog: Catalog, value: unknown) {
     if (e.source && catalog.actors.find((o) => o.id === e.source)?.sockets[e.part!] !== base.sockets[code])
       throw Error('无法配对该器官');
   }
+  if (d.freeMounts !== undefined) {
+    validateFreeMounts(d.freeMounts);
+  }
+  validateSkinLayers(d.skinLayers);
+  validateFurStyle(d.furStyle);
   if (
     !Array.isArray(d.strokes) ||
     d.strokes.length > 150 ||

@@ -81,9 +81,38 @@ export function fitClearance(
   // A cheek sac naturally extends under the dermis. Measure its
   // existing signed depth on the unedited parent and preserve that tissue
   // allowance separately from new penetration or touching the ground.
-  const reference = shaped ? FlatBVH.build(source.positions, new Uint32Array(torso)) : undefined;
+  const sameTopology =
+    a.header.surface.coreCount === source.header.surface.coreCount &&
+    a.header.vertCount === source.header.vertCount;
+  const sourceTorso = sameTopology
+    ? torso
+    : (() => {
+        const list: number[] = [];
+        const sc = source.header.surface.coreCount;
+        for (let i = 0; i < source.header.lod0Count; i += 3) {
+          const i0 = source.index[i]!,
+            i1 = source.index[i + 1]!,
+            i2 = source.index[i + 2]!;
+          if (i0 < sc && i1 < sc && i2 < sc) list.push(i0, i1, i2);
+        }
+        return list;
+      })();
+  const sourceHead = sameTopology
+    ? head
+    : (() => {
+        const list: number[] = [];
+        for (let i = 0; i < source.header.lod0Count; i += 3) {
+          const i0 = source.index[i]!,
+            i1 = source.index[i + 1]!,
+            i2 = source.index[i + 2]!;
+          const sid = source.slot[i0]!;
+          if (sid && source.header.nodes[sid - 1]?.part.startsWith('H')) list.push(i0, i1, i2);
+        }
+        return list;
+      })();
+  const reference = shaped && sourceTorso.length ? FlatBVH.build(source.positions, new Uint32Array(sourceTorso)) : undefined;
   const referenceSkull =
-    reference && head.length ? FlatBVH.build(source.positions, new Uint32Array(head)) : undefined;
+    reference && sourceHead.length ? FlatBVH.build(source.positions, new Uint32Array(sourceHead)) : undefined;
   function depth(tree: FlatBVH | undefined, v: T.Vector3) {
     const hit = tree?.closestPointToPoint(v.x, v.y, v.z);
     if (!tree || !hit) return 0;
@@ -439,5 +468,77 @@ export function footClearance(a: Packet) {
         for (const b of l.toes) adjust(b, 1);
       }
     return changes;
+  };
+}
+
+export interface DynamicClearanceReport {
+  passed: boolean;
+  maxPenetration: number;
+  warnings: string[];
+  phasesChecked: number;
+}
+
+/**
+ * Evaluate dynamic anti-clipping across key stride phases (0%, 25%, 50%, 75%) during
+ * walk/run playback, ensuring mounted organs and feet stay clear of the ground and torso core.
+ */
+export function checkDynamicGaitClearance(
+  data: Packet,
+  g: T.BufferGeometry,
+  samplePose: (mode: 'walk' | 'run', phase: number) => Float32Array,
+  modesToCheck: readonly ('walk' | 'run')[] = ['walk', 'run'],
+): DynamicClearanceReport {
+  const posAttr = g.attributes.position as T.BufferAttribute;
+  const jointAttr = g.attributes.mwJoint as T.BufferAttribute | undefined;
+  const weightAttr = g.attributes.mwWeight as T.BufferAttribute | undefined;
+  if (!jointAttr || !weightAttr) {
+    return { passed: true, maxPenetration: 0, warnings: [], phasesChecked: 0 };
+  }
+  const coreCount = Math.min(data.header.surface.coreCount, posAttr.count);
+  const warnings: string[] = [];
+  let maxPenetration = 0;
+  let phasesChecked = 0;
+  const pt = V();
+  const phases = [0, 0.25, 0.5, 0.75];
+
+  for (const mode of modesToCheck) {
+    for (const ph of phases) {
+      const palette = samplePose(mode, ph);
+      phasesChecked++;
+      let minCoreY = Infinity;
+      const stepCore = Math.max(1, Math.floor(coreCount / 180));
+      for (let i = 0; i < coreCount; i += stepCore) {
+        const b = jointAttr.array[4 * i]!;
+        transformPointByDqsBone(palette, b, posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i), pt);
+        if (pt.y < minCoreY) minCoreY = pt.y;
+      }
+      // Check free-mounted & extra grafted vertices stay finite and above floor clearance
+      const added = (g.userData.added ?? []) as { begin: number; end: number; slot: number }[];
+      for (const range of added) {
+        const stepEx = Math.max(1, Math.floor((range.end - range.begin) / 48));
+        for (let i = range.begin; i < range.end; i += stepEx) {
+          const b = jointAttr.array[4 * i]!;
+          transformPointByDqsBone(palette, b, posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i), pt);
+          if (!Number.isFinite(pt.y)) {
+            maxPenetration = 1;
+            warnings.push(`${mode}@${Math.round(ph * 100)}% 出现非法坐标`);
+            break;
+          }
+          if (data.header.rigTags?.footBones.length && pt.y < minCoreY - 0.18 * data.header.span) {
+            const pen = (minCoreY - 0.18 * data.header.span - pt.y) / Math.max(0.1, data.header.span);
+            if (pen > maxPenetration) maxPenetration = pen;
+          }
+        }
+      }
+    }
+  }
+  if (maxPenetration > 0.14) {
+    warnings.push(`动态步态检查提示：部分外接件在行进间接近地面 (${(maxPenetration * 100).toFixed(0)}%)`);
+  }
+  return {
+    passed: maxPenetration <= 0.25,
+    maxPenetration,
+    warnings: [...new Set(warnings)],
+    phasesChecked,
   };
 }

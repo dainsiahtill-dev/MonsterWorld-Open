@@ -156,6 +156,12 @@ export async function readCreatureDocument<H extends CreatureDocument>(
   check(offset === buf.byteLength && allFinite(tracks) && allFinite(patch), 'payload');
   for (let i = 0; i < count; i++) if (index[i] >= n) throw Error('Invalid triangle');
   const items = await Promise.all(h.nodes.map((m) => (m.key ? loadPart(m.key) : undefined)));
+  const partBuffers = new Map<string, DocumentPart>();
+  for (let i = 0; i < h.nodes.length; i++) {
+    const key = h.nodes[i]!.key;
+    const item = items[i];
+    if (key && item) partBuffers.set(key, item);
+  }
   const positions = new Float32Array(3 * n),
     normals = new Float32Array(3 * n);
   const uv = new Float32Array(n * 2),
@@ -226,5 +232,6 @@ export async function readCreatureDocument<H extends CreatureDocument>(
     tracks,
     diffuse,
     relief,
+    partBuffers,
   };
 }

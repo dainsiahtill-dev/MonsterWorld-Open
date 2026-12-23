@@ -19,6 +19,8 @@ export type Shot = {
   rig: boolean;
   look?: number;
   pan?: number;
+  focusX?: number;
+  focusZ?: number;
   aim?: T.Vector3;
   action?: Action;
   actionTime?: number;
@@ -51,7 +53,7 @@ export async function gallery(canvas: HTMLCanvasElement) {
   };
   function draw(q: Shot, feet: T.Vector3[]) {
     const { time: t, yaw, pitch, distance: D } = q;
-    const center = q.aim ?? V(q.pan || 0, q.target, 0);
+    const center = q.aim ?? V((q.focusX ?? 0) + (q.pan || 0), q.target, q.focusZ ?? 0);
     camera.position
       .copy(center)
       .add(
@@ -111,6 +113,34 @@ export async function buildStage(canvas: HTMLCanvasElement) {
     for (let p: T.Object3D | null = hit.object; p; p = p.parent)
       if (p.userData.organ) return String(p.userData.organ);
     return 'torso';
+  }
+  function surfaceHit(clientX: number, clientY: number) {
+    const rect = canvas.getBoundingClientRect();
+    ray.setFromCamera(
+      new T.Vector2(
+        (2 * (clientX - rect.left)) / rect.width - 1,
+        1 - (2 * (clientY - rect.top)) / rect.height,
+      ),
+      camera,
+    );
+    const mesh = animal.coat.mesh;
+    const g = mesh.geometry;
+    const actual = posed(g, animal.coat.skin.data, new Float32Array(g.attributes.position.count * 3));
+    const bvh = FlatBVH.build(actual, new Uint32Array(g.index!.array));
+    const localRay = ray.ray.clone().applyMatrix4(mesh.matrixWorld.clone().invert());
+    const hit = bvh.intersectRay(localRay);
+    if (!hit) return undefined;
+    const i0 = bvh.indices[hit.triangleIndex * 3]!,
+      i1 = bvh.indices[hit.triangleIndex * 3 + 1]!,
+      i2 = bvh.indices[hit.triangleIndex * 3 + 2]!;
+    const normal = T.Triangle.getNormal(
+      V(actual[3 * i0]!, actual[3 * i0 + 1]!, actual[3 * i0 + 2]!),
+      V(actual[3 * i1]!, actual[3 * i1 + 1]!, actual[3 * i1 + 2]!),
+      V(actual[3 * i2]!, actual[3 * i2 + 1]!, actual[3 * i2 + 2]!),
+      V(0, 1, 0),
+    ).normalize();
+    if (normal.dot(localRay.direction) > 0) normal.negate();
+    return { point: hit.point.clone(), normal };
   }
   function brushPick(clientX: number, clientY: number) {
     const rect = canvas.getBoundingClientRect();
@@ -173,10 +203,14 @@ export async function buildStage(canvas: HTMLCanvasElement) {
     draw,
     build,
     pick,
+    surfaceHit,
     brushPick,
     framing,
     glb,
     canvas,
+    renderer,
+    camera,
+    scene,
     markers,
     get animal() {
       return animal;

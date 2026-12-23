@@ -163,7 +163,8 @@ export function snapshot(mesh: T.Mesh, q: Float32Array) {
   posed(g, q, p, n);
   g.setAttribute('position', new T.BufferAttribute(p, 3));
   g.setAttribute('normal', new T.BufferAttribute(n, 3));
-  for (const k of ['mwCavity', 'mwRest', 'mwAxis', 'mwLens', 'mwFiber']) g.deleteAttribute(k);
+  for (const k of ['mwCavity', 'mwRest', 'mwAxis', 'mwLens', 'mwFiber', 'mwStrand', 'mwBase'])
+    g.deleteAttribute(k);
   g.deleteAttribute('mwJoint');
   g.deleteAttribute('mwWeight');
   g.computeBoundingBox();

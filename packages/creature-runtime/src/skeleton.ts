@@ -70,6 +70,7 @@ export function skeleton(h: Header, track: ReturnType<typeof motionTrack>) {
   const v = new T.Vector3();
   return {
     helper,
+    links,
     update() {
       if (!helper.visible) return;
       for (let i = 0; i < h.boneCount; i++) {

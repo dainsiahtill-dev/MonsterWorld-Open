@@ -1,0 +1,61 @@
+/* Smaller editor toolbars must retain both Save and Undo beside the studio entrance. */
+@media (max-width: 1040px) {
+  #app header:has(.toMath) .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  #app header:has(.toMath) .brand b {
+    display: none;
+  }
+  #app header:has(.toMath) {
+    min-width: 0;
+    padding-inline: 10px;
+    gap: 5px;
+  }
+}
+@media (max-width: 760px) {
+  #app header:has(.toMath) {
+    padding-inline: 6px;
+    gap: 3px;
+  }
+  #app header:has(.toMath) :is(.tools, .actions, .modeLinks) {
+    gap: 2px;
+  }
+  #app header:has(.toMath) :is(button, .switchApp) {
+    padding: 6px 5px;
+    font-size: 12px;
+  }
+  #app:not(.roster) header:has(.toMath) .actions {
+    margin-left: 0;
+  }
+}
+@media (max-width: 449px) {
+  #app:not(.roster) header:has(.toMath) .brand {
+    display: none;
+  }
+  #app header:has(.toMath) :is(.tools, .actions, .modeLinks) {
+    gap: 0;
+  }
+  #app header:has(.toMath) :is(button, .switchApp) {
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  #app header:has(.toMath) .tools {
+    margin-left: 0;
+  }
+  #app header:has(.toMath) .actions {
+    margin-left: auto !important;
+  }
+  #app header:has(.toMath) :is(.tools, .actions) svg {
+    width: 18px;
+  }
+}
+@media (max-width: 364px) {
+  #app header:has(.toMath) :is(button, .switchApp) {
+    font-size: 11px;
+    padding-inline: 3px;
+  }
+  #app header:has(.toMath) .brand {
+    display: none;
+  }
+}

@@ -5,6 +5,17 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FlatBVH } from '../../engine-math/src/FlatBVH';
 import { World, defineComponent } from '../../engine-ecs/src/World';
 import type { Packet } from './actors';
+import { compileFreeMounts, type FreeMountSpec } from './free-mount';
+import {
+  buildCustomLimbPairGeometry,
+  buildSwappedLimbTerminal,
+  discoverLimbMembers,
+  limbEditKey,
+} from './limb-sculpt';
+import { buildSwappedHead } from './head-swap';
+import { blendMountedRootTissue } from './skinpaint-layers';
+import { availableAllSocketGroups, buildUniversalPartTemplate } from './part-catalog';
+import type { Anatomy, Structure } from './structure';
 
 export type Edit = { scale: number; hidden: boolean; source?: string; part?: string };
 export type Edits = Record<string, Edit>;
@@ -49,7 +60,7 @@ export function anchor(a: Packet, slot: number) {
 function extend(v: T.Vector3, gain: number, size: number) {
   return v.multiplyScalar(1 + (gain - 1) * T.MathUtils.smoothstep(v.length() / size, 0.045, 0.43));
 }
-export function extract(a: Packet, slot: number) {
+export function extract(a: Packet, slot: number, allowBoundary = false) {
   const pivot = anchor(a, slot),
     p = new T.Vector3(),
     c = new T.Vector3(),
@@ -63,20 +74,27 @@ export function extract(a: Packet, slot: number) {
       c.add(p);
       extent = Math.max(extent, p.length());
     }
-  for (let i = 0; i < a.header.lod0Count; i += 3)
-    if (a.slot[a.index[i]] === slot) {
-      if (a.slot[a.index[i + 1]] !== slot || a.slot[a.index[i + 2]] !== slot)
-        throw Error('不可拆分的连接面');
-      tri.push(a.index[i], a.index[i + 1], a.index[i + 2]);
+  for (let i = 0; i < a.header.lod0Count; i += 3) {
+    const i0 = a.index[i]!,
+      i1 = a.index[i + 1]!,
+      i2 = a.index[i + 2]!;
+    const s0 = a.slot[i0] === slot,
+      s1 = a.slot[i1] === slot,
+      s2 = a.slot[i2] === slot;
+    if (s0 && s1 && s2) {
+      tri.push(i0, i1, i2);
+    } else if (!allowBoundary && s0) {
+      throw Error('不可拆分的连接面');
     }
+  }
   if (!tri.length || !(extent > 0.0001)) throw Error('没有可用的安装面');
-  const node = a.header.nodes[slot - 1],
-    parent = a.header.nodes.find((m) => m.id === node.parent)!;
+  const node = a.header.nodes[slot - 1]!,
+    parent = a.header.nodes.find((m) => m.id === node.parent) ?? a.header.nodes[0]!;
   const headScale = Math.hypot(...parent.matrix.filter((_, j) => j % 4 !== 3)) / Math.sqrt(3);
   const rootSpan = v.map((i) => p.fromArray(a.positions, i * 3).distanceTo(pivot)).sort((a, b) => a - b)[
     Math.floor(v.length * 0.1)
-  ];
-  return { pivot, extent, axis: c.normalize(), v, tri, headScale, rootSpan, kind: node.part[0] };
+  ]!;
+  return { pivot, extent, axis: c.lengthSq() > 1e-10 ? c.normalize() : new T.Vector3(0, 1, 0), v, tri, headScale, rootSpan, kind: node.part[0]! };
 }
 type Region = ReturnType<typeof extract>;
 export function localOrgan(data: Packet, src: Region) {
@@ -207,7 +225,14 @@ export class Wardrobe {
     for (const s of this.slots)
       this.world.addComponent(this.world.spawn(), mount, { ...s, edit: untouched() });
   }
-  build(edits: Edits, packets: Map<string, Packet>, shaped = false) {
+  build(
+    edits: Edits,
+    packets: Map<string, Packet>,
+    shaped = false,
+    freeMounts: readonly FreeMountSpec[] = [],
+    shape?: Structure,
+    hostAnatomy?: Anatomy,
+  ) {
     const a = this.data,
       base = this.rest.clone(),
       p = base.attributes.position;
@@ -215,6 +240,7 @@ export class Wardrobe {
       extras: T.BufferGeometry[] = [],
       faceKeys: string[] = [],
       extraIds: number[] = [],
+      extraFreeUids: (string | undefined)[] = [],
       v = new T.Vector3();
     this.world.forEach1(mount, (_, s) => {
       const e = edits[s.code] ?? untouched();
@@ -235,6 +261,7 @@ export class Wardrobe {
           const extra = retarget(a, dst, donor, extract(donor, slots[k]), e.scale);
           extras.push(extra);
           extraIds.push(id);
+          extraFreeUids.push(undefined);
           faceKeys.push(s.code + '-' + id + '-' + e.source + '-' + e.part);
         } else
           for (const j of dst.v) {
@@ -245,25 +272,140 @@ export class Wardrobe {
           }
       }
     });
+    // Compile free surface-mounted parts (supports all 250 non-body parts including 23 baked patch:r3 A*/D*)
+    const donorMap = new Map(packets);
+    donorMap.set(a.header.id, this.original);
+    if (freeMounts.length) {
+      for (const cm of compileFreeMounts(a, freeMounts, donorMap, buildUniversalPartTemplate)) {
+        extras.push(cm.geometry);
+        extraIds.push(0);
+        extraFreeUids.push(cm.uid);
+        faceKeys.push('free-' + cm.uid);
+      }
+    }
+    // Apply head swap (H01-H19) with automatic child facial organ migration (M/V/K/S/D)
+    if (shape?.headOverride) {
+      const donor = donorMap.get(shape.headOverride.sourceId);
+      if (!donor) throw Error(`缺少头部供体 ${shape.headOverride.sourceId}`);
+      const swapped = buildSwappedHead(a, shape.headOverride, donor);
+      hidden.add(swapped.headSlot);
+      extras.push(swapped.headGeometry);
+      extraIds.push(swapped.headSlot);
+      extraFreeUids.push(undefined);
+      faceKeys.push(`head-${shape.headOverride.sourceId}-${shape.headOverride.partCode}`);
+      // Shift all vertices of child facial organs (eyes/mouth/horns/ears/crests) onto the new skull surface
+      for (const [childSlot, delta] of swapped.childShifts) {
+        if (delta.lengthSq() < 1e-10) continue;
+        for (let i = 0; i < a.slot.length; i++) {
+          if (a.slot[i] !== childSlot) continue;
+          p.setXYZ(i, p.getX(i) + delta.x, p.getY(i) + delta.y, p.getZ(i) + delta.z);
+        }
+      }
+    }
+    // Apply multi-pair group edits (unlocking >2-slot groups such as V09 8-eyes, multi-plate A*/S*)
+    if (shape?.multiEdits) {
+      const allGroups = availableAllSocketGroups(a);
+      for (const grp of allGroups) {
+        const me = shape.multiEdits[grp.code];
+        if (!me || (!me.hidden && me.scale === 1)) continue;
+        if (me.hidden) {
+          for (const idx of grp.indices) hidden.add(idx);
+        } else {
+          for (const idx of grp.indices) {
+            const dst = extract(a, idx, true);
+            for (const j of dst.v) {
+              v.fromBufferAttribute(p, j).sub(dst.pivot);
+              extend(v, me.scale, dst.extent).add(dst.pivot).toArray(p.array, j * 3);
+            }
+          }
+        }
+      }
+    }
+    // Compile independent hand/foot terminal replacements on limb pairs (enforcing strict leg vs arm rules)
+    if (shape?.limbEdits && hostAnatomy) {
+      const members = discoverLimbMembers(hostAnatomy);
+      for (const member of members) {
+        const edit = shape.limbEdits[limbEditKey(member.role, member.pair)];
+        if (!edit?.terminal) continue;
+        const donor = donorMap.get(edit.terminal.sourceId);
+        if (!donor) throw Error(`缺少手掌/脚掌供体 ${edit.terminal.sourceId}`);
+        const termGeo = buildSwappedLimbTerminal(a, member, edit.terminal, donor);
+        if (member.terminalSlot > 0) hidden.add(member.terminalSlot);
+        extras.push(termGeo);
+        extraIds.push(member.terminalSlot);
+        extraFreeUids.push(undefined);
+        faceKeys.push(`limb-${member.role}-${member.pair}-${member.side}-${edit.terminal.partCode}`);
+      }
+    }
+    // Compile custom added upper/lower limb pairs (independent shaft + terminal)
+    if (shape?.customLimbs?.length && hostAnatomy) {
+      for (const custom of shape.customLimbs) {
+        const pairGeos = buildCustomLimbPairGeometry(a, hostAnatomy, custom, donorMap);
+        for (const [k, cg] of pairGeos.entries()) {
+          extras.push(cg);
+          extraIds.push(0);
+          extraFreeUids.push(undefined);
+          faceKeys.push(`custom-limb-${custom.uid}-${k}`);
+        }
+      }
+    }
     base.deleteAttribute('mwCavity');
     const retained: number[] = [],
       faces: number[] = [];
     for (let i = 0; i < a.header.lod0Count; i += 3) {
-      if (hidden.has(a.slot[a.index[i]])) continue;
-      retained.push(a.index[i], a.index[i + 1], a.index[i + 2]);
+      if (
+        hidden.has(a.slot[a.index[i]!]!) ||
+        hidden.has(a.slot[a.index[i + 1]!]!) ||
+        hidden.has(a.slot[a.index[i + 2]!]!)
+      )
+        continue;
+      retained.push(a.index[i]!, a.index[i + 1]!, a.index[i + 2]!);
       faces.push(i / 3);
     }
     base.setIndex(retained);
-    for (const [k, m] of extras.entries())
-      for (let j = 0; j < m.index!.count / 3; j++) faces.push(-(k + 1) * 1000000 - j);
+    const freeMountRanges: { uid: string; vertStart: number; vertEnd: number; triStart: number; triEnd: number }[] = [];
+    let triCursor = retained.length / 3;
+    let vertCursor = this.data.header.vertCount;
+    for (const [k, m] of extras.entries()) {
+      const triCount = m.index!.count / 3;
+      const vertCount = m.attributes.position.count;
+      for (let j = 0; j < triCount; j++) faces.push(-(k + 1) * 1000000 - j);
+      const freeUid = extraFreeUids[k];
+      if (freeUid) {
+        freeMountRanges.push({
+          uid: freeUid,
+          vertStart: vertCursor,
+          vertEnd: vertCursor + vertCount,
+          triStart: triCursor,
+          triEnd: triCursor + triCount,
+        });
+      }
+      triCursor += triCount;
+      vertCursor += vertCount;
+    }
     const g = extras.length ? mergeGeometries([base, ...extras], false) : base;
     if (!g) throw Error('合并器官失败');
     if (extras.length) {
       base.dispose();
       for (const ex of extras) ex.dispose();
+      const shouldBlendRoot = Boolean(
+        freeMounts.length ||
+          shape?.headOverride ||
+          (shape?.limbEdits && Object.keys(shape.limbEdits).length > 0) ||
+          shape?.customLimbs?.length,
+      );
+      if (shouldBlendRoot) {
+        blendMountedRootTissue(
+          g,
+          this.data.header.vertCount,
+          this.data.header.surface.coreCount,
+          Math.max(0.035, a.header.span * 0.042),
+        );
+      }
     }
     g.userData.faces = Int32Array.from(faces);
     g.userData.extra = faceKeys;
+    g.userData.freeMountRanges = freeMountRanges;
     let start = this.data.header.vertCount;
     g.userData.added = extras.map((x, i) => {
       const begin = start;

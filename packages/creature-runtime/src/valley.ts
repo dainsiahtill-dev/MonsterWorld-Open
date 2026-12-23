@@ -180,7 +180,7 @@ export function paintLight(mat: T.MeshStandardMaterial, initial: number, isDocum
     float core,up,ndv;
     vec3 H;
     vec4 tissue=${isDocument ? 'vec4(eye,1.-step(.45,abs(organ.x-2.)),1.-step(.45,abs(organ.x-4.)),step(7.5,organ.x))' : 'vec4(0.)'};
-    vec3 dyePaint=pvAnimalPaint(diffuseColor.rgb,pigmentPos*.4,brushMode);
+    vec3 dyePaint=mix(pvAnimalPaint(diffuseColor.rgb,pigmentPos*.4,brushMode),diffuseColor.rgb,tissue.w*.75);
     float dry=sin(dot(pigmentPos,vec3(11.3,17.7,6.7)))*.018;
     vec3 lit=pvValleyCreature(dyePaint,Fworld,Nworld,Vworld,Lworld,
       vec3(2.02,1.80,1.5),vec3(.65,.82,1.12),vec3(.36,.33,.25),tissue,cav,roughnessFactor,

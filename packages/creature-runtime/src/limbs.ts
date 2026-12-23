@@ -472,7 +472,7 @@ export function changeSupport(a: Packet, g: T.BufferGeometry, goal: number, shap
   g.setIndex(keep.concat(edits));
   g.userData.faces = Int32Array.from(saved.concat(extraFaces));
   g.userData.extra = keys;
-  g.userData.support = { goal, addedCore, removed: [...removed], clones: clones.map((c) => [...c.map]) };
+  g.userData.support = { goal, addedCore, removed: [...removed], clones: clones.map((c) => [...c.map]), phases: clones.map((c) => c.phase) };
   const footBones = t.footBones.filter((b) => !removed.has(b.bone));
   for (const c of clones)
     for (const b of t.footBones)

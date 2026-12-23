@@ -1,4 +1,5 @@
 import { validMark, type Mark } from '../../../packages/creature-runtime/src/brush';
+import { validateFreeMounts, type FreeMountSpec } from '../../../packages/creature-runtime/src/free-mount';
 import { Vector3 } from 'three';
 import { fnv1a32 } from '../../../packages/engine-math/src/Hash';
 import { computeMultiLegPhaseOffset01, sampleGaitCycle } from '../../../packages/engine-math/src/Gait';
@@ -56,6 +57,8 @@ export interface Design {
   generation?: number;
   fur?: boolean;
   fitted?: string[];
+  /** Free surface-placed organs (midline snap, bilateral mirror, rotation, morph gain). */
+  surfaceMounts?: FreeMountSpec[];
 }
 export const basic: Design = {
   name: '柿柿',
@@ -163,10 +166,12 @@ export function validate(input: unknown): Design {
     throw Error('无效笔迹');
   if (v.finish !== undefined && (!Number.isInteger(v.finish) || v.finish < 0 || v.finish > 3))
     throw Error('未知涂装');
+  if (v.surfaceMounts !== undefined) validateFreeMounts(v.surfaceMounts);
   const remove = (v.fitted ?? []).flatMap((k) => groups[k[5]]);
   return {
     ...a,
     ...(v.fitted?.length ? { fitted: [...v.fitted] } : {}),
+    ...(v.surfaceMounts?.length ? { surfaceMounts: v.surfaceMounts.map((m) => structuredClone(m)) } : {}),
     ...(v.age !== undefined ? { age: v.age } : {}),
     ...(v.generation ? { generation: v.generation } : {}),
     ...(v.fur === true ? { fur: true } : {}),

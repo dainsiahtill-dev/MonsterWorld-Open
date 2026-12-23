@@ -3,6 +3,37 @@ import { relaxCore, correctedNormals } from './tissue';
 import type { Packet, Header } from './actors';
 import { computeSpeciesBonePivots } from './pivots';
 import { applyDqsBoneDeltaAboutPivot } from './TrueDqsPacker';
+import {
+  cloneSpineGraph,
+  defaultSpineGraph,
+  hasTopologicalSpineChange,
+  isDefaultSpineGraph,
+  resolveSpineCurve,
+  validateBodyOffset,
+  validateSpineGraph,
+  type ResolvedSpineCurve,
+  type SpineDragMode,
+  type SpineNodeSpec,
+} from './spine-graph';
+import {
+  validateBodyOverride,
+  validateHeadOverride,
+  type BodyOverrideSpec,
+  type HeadOverrideSpec,
+} from './head-swap';
+import { buildHybridImplicitPacket, type HybridPacket } from './hybrid-body';
+import {
+  applyLimbChainSculpt,
+  computeLimbMuscleRadialDelta,
+  discoverLimbMembers,
+  isNeutralLimbSculpt,
+  limbEditKey,
+  validateCustomLimbs,
+  validateLimbSculpts,
+  type CustomLimbPairSpec,
+  type DetectedLimbMember,
+  type LimbPairSculpt,
+} from './limb-sculpt';
 
 export type Offset = [number, number, number];
 // Coordinates are fractions of the specimen's axial extent. Legs use
@@ -15,6 +46,24 @@ export interface Structure {
   stance: number;
   spine: Offset[];
   limbs: Offset[];
+  /** Variable-length freeform spine graph (3..18 nodes with per-node girth & tip extensions). */
+  spineGraph?: SpineNodeSpec[];
+  /** Whole-body torso drag translation [0, dy, dz] in axial-normalized units. */
+  bodyOffset?: Offset;
+  /** Interactive spine drag response mode. */
+  dragMode?: SpineDragMode;
+  /** Force WASM implicit-field core surface reconstruction even without spine count changes. */
+  implicitBody?: boolean;
+  /** Per-limb-pair bone length, muscle/joint girth, knee/ankle offset, and terminal hand/foot overrides. */
+  limbEdits?: Record<string, LimbPairSculpt>;
+  /** User-added custom upper/lower limb pairs with independent shafts and terminals. */
+  customLimbs?: CustomLimbPairSpec[];
+  /** Replacement head (`H01`–`H19`) with automatic child facial organ migration. */
+  headOverride?: HeadOverrideSpec;
+  /** Replacement trunk silhouette archetype (`B01`–`B36`) via WASM implicit core. */
+  bodyOverride?: BodyOverrideSpec;
+  /** In-place edits for multi-pair groups (>2 slots such as V09 8-eyes, multi-plate A and S parts). */
+  multiEdits?: Record<string, { scale: number; hidden: boolean }>;
 }
 export const limits = {
   length: [0.71, 1.52],
@@ -37,6 +86,14 @@ export const isRest = (s: Structure) =>
   s.depth === 1 &&
   s.height === 1 &&
   s.stance === 1 &&
+  !s.implicitBody &&
+  (!s.bodyOffset || s.bodyOffset.every((x) => x === 0)) &&
+  isDefaultSpineGraph(s.spineGraph, s.spine.length) &&
+  (!s.limbEdits || Object.values(s.limbEdits).every(isNeutralLimbSculpt)) &&
+  (!s.customLimbs || s.customLimbs.length === 0) &&
+  !s.headOverride &&
+  !s.bodyOverride &&
+  (!s.multiEdits || Object.values(s.multiEdits).every((m) => m.scale === 1 && !m.hidden)) &&
   [...s.spine, ...s.limbs].every((v) => v.every((x) => x === 0));
 export function validateShape(s: Structure) {
   if (s?.support !== undefined && ![2, 4, 6, 8].includes(s.support)) throw Error('支撑足数量无效');
@@ -58,6 +115,32 @@ export function validateShape(s: Structure) {
       )
     )
       throw Error('骨架控制点无效');
+  }
+  if (s.spineGraph !== undefined) validateSpineGraph(s.spineGraph);
+  if (s.bodyOffset !== undefined) validateBodyOffset(s.bodyOffset);
+  if (s.dragMode !== undefined && !['edit', 'hinge', 'spring'].includes(s.dragMode)) {
+    throw Error('脊柱拖动模式无效');
+  }
+  if (s.implicitBody !== undefined && typeof s.implicitBody !== 'boolean') {
+    throw Error('隐式场重建标识无效');
+  }
+  if (s.limbEdits !== undefined) validateLimbSculpts(s.limbEdits);
+  if (s.customLimbs !== undefined) validateCustomLimbs(s.customLimbs);
+  if (s.headOverride !== undefined) validateHeadOverride(s.headOverride);
+  if (s.bodyOverride !== undefined) validateBodyOverride(s.bodyOverride);
+  if (s.multiEdits !== undefined) {
+    for (const [k, m] of Object.entries(s.multiEdits)) {
+      if (
+        !/^[A-Z]\d{2}$/.test(k) ||
+        !m ||
+        !Number.isFinite(m.scale) ||
+        m.scale < 0.5 ||
+        m.scale > 1.8 ||
+        typeof m.hidden !== 'boolean'
+      ) {
+        throw Error('多槽位零件调整无效');
+      }
+    }
   }
   return s;
 }
@@ -140,56 +223,82 @@ export function plan(an: Anatomy, s: Structure) {
   const { a, spine, axial, center, bones, legs, legHeight } = an,
     t = a.header.rigTags!,
     nodes = a.header.nodes;
-  const lift = legHeight * (s.height - 1);
+  const bodyY = (s.bodyOffset?.[1] ?? 0) * axial;
+  const bodyZ = (s.bodyOffset?.[2] ?? 0) * axial;
+  const lift = legHeight * (s.height - 1) + bodyY;
   const cuts: string[] = [];
-  const local = s.spine.map((offset, i) => {
-    const dir = V();
-    for (let j = 0; j < spine.length; j++) {
-      const k = Math.abs(j - i);
-      if (k > 3) continue;
-      const influence = Math.exp((-0.5 * k * k) / 1.25);
-      const v = s.spine[j];
-      dir.x += v[0] * influence;
-      dir.y += v[1] * influence;
-      dir.z += v[2] * influence;
-    }
-    return dir.multiplyScalar(axial);
-  });
-  // Project adjacent controls into a bounded strain cone. Share a correction
-  // between both ends to keep the gesture's centre of influence stationary.
-  for (let pass = 0; pass < 10; pass++) {
-    for (let k = 1; k < spine.length; k++) {
-      const i = pass % 2 ? k : spine.length - k;
-      const d = local[i].clone().sub(local[i - 1]),
-        len = d.length();
-      const cap = Math.max(axial * 0.023, spine[i].distanceTo(spine[i - 1]) * 0.55 * Math.min(1, s.length));
-      if (len <= cap + 1e-5) continue;
-      if (!cuts.length) cuts.push('脊柱弯曲已限幅');
-      d.multiplyScalar((0.5 * (len - cap)) / len);
-      local[i].sub(d);
-      local[i - 1].add(d);
+  let curve: ResolvedSpineCurve | undefined;
+  let local: T.Vector3[];
+
+  if (s.spineGraph) {
+    curve = resolveSpineCurve(s.spineGraph, an, {
+      length: s.length,
+      depth: s.depth,
+      height: s.height,
+      bodyOffset: s.bodyOffset,
+    });
+    cuts.push(...curve.cuts);
+    // Project variable curve back to original spine stations so downstream limb/head/native bone shifts stay aligned.
+    const spline = new T.CatmullRomCurve3(curve.points, false, 'centripetal', 0.5);
+    const maxS = Math.max(1, spine.length - 1);
+    local = spine.map((origPt, i) => {
+      const targetPt = spline.getPoint(i / maxS);
+      return V(
+        targetPt.x - origPt.x * s.depth,
+        targetPt.y - origPt.y - lift,
+        targetPt.z - (center.z + (origPt.z - center.z) * s.length + bodyZ),
+      );
+    });
+  } else {
+    local = s.spine.map((offset, i) => {
+      const dir = V();
+      for (let j = 0; j < spine.length; j++) {
+        const k = Math.abs(j - i);
+        if (k > 3) continue;
+        const influence = Math.exp((-0.5 * k * k) / 1.25);
+        const v = s.spine[j]!;
+        dir.x += v[0] * influence;
+        dir.y += v[1] * influence;
+        dir.z += v[2] * influence;
+      }
+      return dir.multiplyScalar(axial);
+    });
+    // Project adjacent controls into a bounded strain cone. Share a correction
+    // between both ends to keep the gesture's centre of influence stationary.
+    for (let pass = 0; pass < 10; pass++) {
+      for (let k = 1; k < spine.length; k++) {
+        const i = pass % 2 ? k : spine.length - k;
+        const d = local[i]!.clone().sub(local[i - 1]!),
+          len = d.length();
+        const cap = Math.max(axial * 0.023, spine[i]!.distanceTo(spine[i - 1]!) * 0.55 * Math.min(1, s.length));
+        if (len <= cap + 1e-5) continue;
+        if (!cuts.length) cuts.push('脊柱弯曲已限幅');
+        d.multiplyScalar((0.5 * (len - cap)) / len);
+        local[i]!.sub(d);
+        local[i - 1]!.add(d);
+      }
     }
   }
   function at(p: T.Vector3) {
     const r = V();
     let w = 0;
     for (let j = 0; j < spine.length; j++) {
-      const q = spine[j],
+      const q = spine[j]!,
         dist = (p.z - q.z) ** 2 + (p.y - q.y) ** 2 + (0.082 * axial) ** 2;
       const t = 1 / (dist * dist);
-      r.addScaledVector(local[j], t);
+      r.addScaledVector(local[j]!, t);
       w += t;
     }
     r.divideScalar(w);
-    r.z += (p.z - center.z) * (s.length - 1);
+    r.z += (p.z - center.z) * (s.length - 1) + bodyZ;
     r.y += lift;
     r.x += p.x * (s.depth - 1);
     return r;
   }
   const shifts = bones.map((p) => at(p));
   for (const [i, id] of t.spineBones.entries()) {
-    const p = bones[id];
-    shifts[id].copy(local[i]).add(V(p.x * (s.depth - 1), lift, (p.z - center.z) * (s.length - 1)));
+    const p = bones[id]!;
+    shifts[id]!.copy(local[i]!).add(V(p.x * (s.depth - 1), lift, (p.z - center.z) * (s.length - 1) + bodyZ));
   }
   const nodeShifts = nodes.map((_, k) => at(socket(nodes, k + 1)));
   for (const [k, parent] of an.hard) if (parent !== k) nodeShifts[k - 1].copy(nodeShifts[parent - 1]);
@@ -253,7 +362,17 @@ export function plan(an: Anatomy, s: Structure) {
         }
       }
   }
-  return { shifts, nodeShifts, cuts, local, lift, at };
+  // Apply per-limb-pair bone length & free knee/ankle joint edits (legs & upper arms)
+  let limbMembers: DetectedLimbMember[] | undefined;
+  if (s.limbEdits && Object.keys(s.limbEdits).length > 0) {
+    limbMembers = discoverLimbMembers(an);
+    for (const member of limbMembers) {
+      const edit = s.limbEdits[limbEditKey(member.role, member.pair)];
+      if (!edit || isNeutralLimbSculpt(edit)) continue;
+      applyLimbChainSculpt(an, member, edit, shifts);
+    }
+  }
+  return { shifts, nodeShifts, cuts, local, lift, at, curve, limbMembers };
 }
 export type Plan = ReturnType<typeof plan>;
 export function preview(an: Anatomy, prior: Plan, next: Plan, palette: Float32Array) {
@@ -268,10 +387,41 @@ export function preview(an: Anatomy, prior: Plan, next: Plan, palette: Float32Ar
     palette[base + 6] = (v.z - u.z) * 0.5;
   }
 }
-export function newBind(an: Anatomy, s: Structure, frame: Plan) {
+export function newBind(
+  an: Anatomy,
+  s: Structure,
+  frame: Plan,
+  sources?: ReadonlyMap<string, Packet>,
+): HybridPacket {
   const { a, axial, legHeight } = an;
   if (isRest(s) && !(s.support === 2 && an.legs.length > 2)) return a;
+  if (
+    s.bodyOverride ||
+    (frame.curve && (hasTopologicalSpineChange(s.spineGraph, an.spine.length) || s.implicitBody))
+  ) {
+    const activeCurve =
+      frame.curve ??
+      resolveSpineCurve(defaultSpineGraph(an.spine.length), an, {
+        length: s.length,
+        depth: s.depth,
+        height: s.height,
+        bodyOffset: s.bodyOffset,
+      });
+    const bodyDonor = s.bodyOverride ? sources?.get(s.bodyOverride.sourceId) : undefined;
+    return buildHybridImplicitPacket(an, s, frame, activeCurve, false, bodyDonor);
+  }
   const { shifts, nodeShifts } = frame;
+  const hasRadiusEdit = Boolean(
+    frame.curve && frame.curve.radii.some((r) => Math.abs(r - 1) > 1e-4),
+  );
+  const limbBoneOwners = new Map<number, { member: DetectedLimbMember; edit: LimbPairSculpt }>();
+  if (s.limbEdits && frame.limbMembers) {
+    for (const member of frame.limbMembers) {
+      const edit = s.limbEdits[limbEditKey(member.role, member.pair)];
+      if (!edit || isNeutralLimbSculpt(edit)) continue;
+      for (const b of member.shaftBones) limbBoneOwners.set(b, { member, edit });
+    }
+  }
   const h = a.header,
     n = h.surface.coreCount,
     t = h.rigTags!;
@@ -279,6 +429,31 @@ export function newBind(an: Anatomy, s: Structure, frame: Plan) {
     normal = a.normals.slice(),
     delta = new Float32Array(n * 3);
   const d = V();
+  const radiusAt = (pt: T.Vector3): { radius: number; axisPt: T.Vector3 } => {
+    const c = frame.curve!;
+    let bestI = 0,
+      bestT = 0,
+      bestD = Infinity;
+    const ab = V(),
+      ap = V();
+    for (let j = 0; j < c.restPoints.length - 1; j++) {
+      const ra = c.restPoints[j]!,
+        rb = c.restPoints[j + 1]!;
+      ab.subVectors(rb, ra);
+      ap.subVectors(pt, ra);
+      const tSeg = clamp(ap.dot(ab) / Math.max(1e-10, ab.lengthSq()), 0, 1);
+      const distSq = ap.addScaledVector(ab, -tSeg).lengthSq();
+      if (distSq < bestD) {
+        bestD = distSq;
+        bestI = j;
+        bestT = tSeg;
+      }
+    }
+    return {
+      radius: T.MathUtils.lerp(c.radii[bestI]!, c.radii[bestI + 1]!, bestT),
+      axisPt: V().lerpVectors(c.restPoints[bestI]!, c.restPoints[bestI + 1]!, bestT),
+    };
+  };
   for (let i = 0; i < h.vertCount; i++) {
     const k = 3 * i;
     const slot = a.slot[i],
@@ -303,9 +478,31 @@ export function newBind(an: Anatomy, s: Structure, frame: Plan) {
           const field = frame.at(pt);
           if (legHeight > 0) field.y *= T.MathUtils.smoothstep(pt.y, 0.05 * legHeight, 0.89 * legHeight);
           d.lerp(field, 0.88 * spw);
+          if (hasRadiusEdit && shaft < 0.35) {
+            const { radius, axisPt } = radiusAt(pt);
+            const radial = pt.clone().sub(axisPt);
+            const girthW = (1 - shaft) * spw;
+            d.addScaledVector(radial, (radius - 1) * girthW * 0.85);
+          }
         }
         if (shaft > 0.02 && legHeight > 0 && pt.y < legHeight * 0.38)
           d.y *= T.MathUtils.smoothstep(pt.y, 0, 0.38 * legHeight);
+        if (limbBoneOwners.size > 0 && shaft > 0.15) {
+          // Find dominant sculpted limb bone for this vertex and apply smooth muscle/joint radial bulge
+          let domOwner: { member: DetectedLimbMember; edit: LimbPairSculpt } | undefined;
+          let domW = 0;
+          for (let j = 4 * i; j < 4 * i + 4; j++) {
+            const owner = limbBoneOwners.get(a.bones[j]!);
+            if (owner && a.colors[j]! > domW) {
+              domW = a.colors[j]!;
+              domOwner = owner;
+            }
+          }
+          if (domOwner) {
+            const mDelta = computeLimbMuscleRadialDelta(pt, an, domOwner.member, domOwner.edit);
+            d.addScaledVector(mDelta, clamp(shaft, 0, 1));
+          }
+        }
         d.toArray(delta, k);
       }
     }
@@ -438,5 +635,26 @@ export function attenuate(request: Structure, t: number) {
   const shape = structuredClone(request);
   for (const k of Object.keys(limits) as (keyof typeof limits)[]) shape[k] = 1 + (shape[k] - 1) * t;
   for (const point of [...shape.spine, ...shape.limbs]) for (let i = 0; i < 3; i++) point[i] *= t;
+  if (shape.bodyOffset) for (let i = 0; i < 3; i++) shape.bodyOffset[i]! *= t;
+  if (shape.spineGraph) {
+    shape.spineGraph = cloneSpineGraph(shape.spineGraph);
+    for (const n of shape.spineGraph) {
+      n.radius = 1 + (n.radius - 1) * t;
+      for (let i = 0; i < 3; i++) n.offset[i]! *= t;
+    }
+  }
+  if (shape.limbEdits) {
+    for (const e of Object.values(shape.limbEdits)) {
+      e.upperLength = 1 + (e.upperLength - 1) * t;
+      e.lowerLength = 1 + (e.lowerLength - 1) * t;
+      e.upperMuscle = 1 + (e.upperMuscle - 1) * t;
+      e.lowerMuscle = 1 + (e.lowerMuscle - 1) * t;
+      e.jointGirth = 1 + (e.jointGirth - 1) * t;
+      for (let i = 0; i < 3; i++) {
+        e.kneeOffset[i]! *= t;
+        e.ankleOffset[i]! *= t;
+      }
+    }
+  }
   return shape;
 }

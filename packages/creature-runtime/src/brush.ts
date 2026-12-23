@@ -12,6 +12,8 @@ export type Mark = {
   radius: number;
   color: string;
   style: 'ink' | ScarStyle;
+  /** Optional bind-space anchor used to reproject marks across implicit core topology rebuilds. */
+  pos?: [number, number, number];
 };
 type Face = { p: [T.Vector3, T.Vector3, T.Vector3]; normal: T.Vector3 };
 export function validMark(s: Mark) {
@@ -32,7 +34,9 @@ export function validMark(s: Mark) {
     s.radius <= 0.16 &&
     typeof s.color === 'string' &&
     /^#[0-9a-f]{6}$/i.test(s.color) &&
-    (s.style === 'ink' || scarStyles.includes(s.style))
+    (s.style === 'ink' || scarStyles.includes(s.style)) &&
+    (s.pos === undefined ||
+      (Array.isArray(s.pos) && s.pos.length === 3 && s.pos.every(Number.isFinite)))
   );
 }
 // Work in bind-space after a deformed BVH hit. Pairs of coincident edges

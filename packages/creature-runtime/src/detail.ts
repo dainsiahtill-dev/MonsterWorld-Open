@@ -1,15 +1,26 @@
 import * as T from 'three';
 import type { Packet } from './actors';
+import type { HybridPacket } from './hybrid-body';
 
 // The pigment chart is the original document's bind space. Tapering the
 // torso, posing it or cloning a leg must not resample a different coat.
-export function bindSurface(g: T.BufferGeometry, raw: Packet) {
+export function bindSurface(g: T.BufferGeometry, raw: Packet, current?: HybridPacket) {
   const p = g.attributes.position,
     n = g.attributes.normal;
   const rest = new Float32Array(p.array),
     axis = new Float32Array(n.array);
-  rest.set(raw.positions);
-  axis.set(raw.normals);
+  const hasReprojected = Boolean(
+    current?.reprojectedRest &&
+      current?.reprojectedAxis &&
+      current.reprojectedRest.length <= rest.length,
+  );
+  if (hasReprojected) {
+    rest.set(current!.reprojectedRest!);
+    axis.set(current!.reprojectedAxis!);
+  } else {
+    rest.set(raw.positions);
+    axis.set(raw.normals);
+  }
   const lens = new Float32Array(3 * p.count);
   const maps = new Map<number, { inverse: T.Matrix4; part: string }>();
   for (const [i, node] of raw.header.nodes.entries())
@@ -20,9 +31,10 @@ export function bindSurface(g: T.BufferGeometry, raw: Packet) {
         part: node.master === 'V01@heron' ? node.master : node.part,
       });
     }
+  const slotRef = hasReprojected ? current!.slot : raw.slot;
   const local = new T.Vector3();
-  for (let i = 0; i < raw.slot.length; i++) {
-    const map = maps.get(raw.slot[i]);
+  for (let i = 0; i < slotRef.length; i++) {
+    const map = maps.get(slotRef[i]!);
     if (!map) continue;
     local.fromArray(rest, i * 3).applyMatrix4(map.inverse);
     const stalk = map.part === 'V05';
@@ -123,7 +135,7 @@ export const detailColour = `
       float barb=paperNoise(point*vec3(1.81,1.75,.32)+vec3(curl,0.,curl));
       micro=nearD*((grain-.5)*.12+(curl-.5)*.09);
       micro+=nearD*(keratin*.049*cuticle+membrane*.18*(barb-.5));
-      micro*=1.-eye;
+      micro*=(1.-eye)*(1.-fibers);
       fur*=1.+micro;
       if(eye>.5&&lens.z>.5)fur=finishEye(fur,lens,nearD);
     }

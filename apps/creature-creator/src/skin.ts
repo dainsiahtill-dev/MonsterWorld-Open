@@ -162,10 +162,12 @@ export function makeCoat(d: Design, body: T.Group, head: T.Group, draft = false)
             min: V(...boundsMin),
             max: V(...boundsMax),
             size: [26, 30, 40],
-            lift: 0.55,
+            lift: 0.32,
             sdf: (p) => surface(p.x, p.y, p.z),
             comb: (pt) => V(pt.x * 0.08, -0.64, -0.91),
           }),
+          undefined,
+          { leg: data.leg, toe: data.toe, hipY: hipHeight(d) },
         )
       : undefined;
   const dispose = () => {

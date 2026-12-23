@@ -27,20 +27,20 @@ export interface DocumentCoatOptions {
 }
 
 /**
- * Lengthened full-coat mammalian reach in sublinearly-normalized span units paired with sleek
- * aligned combing so long fur reads plush, velvety, and clean — never messy or frayed.
+ * Tactile, flesh-hugging mammalian coat reach in sublinearly-normalized span units paired with
+ * low-lift contour-aligned combing so fur reads soft, velvety, and organically grown from the skin.
  */
 export const FUR_COAT_BODY_REACH: Readonly<Record<string, number>> = {
-  B01: 0.042,
-  B02: 0.048,
-  B03: 0.054,
-  B04: 0.048,
-  B22: 0.05,
-  B35: 0.04,
+  B01: 0.026,
+  B02: 0.032,
+  B03: 0.035,
+  B04: 0.031,
+  B22: 0.033,
+  B35: 0.026,
 };
 
 /** Default span reach when an organ-fur species has a non-furry body (e.g. owl collar, raptor tail). */
-export const FUR_ORGAN_BASE_REACH = 0.042;
+export const FUR_ORGAN_BASE_REACH = 0.031;
 
 /** Strictly scaly/carapace/armored/membrane masters (zero `coat`/`fur`/`tuft` tissue) never grow fur. */
 const NON_FUR_ORGAN_MASTERS: ReadonlySet<string> = new Set([
@@ -66,47 +66,47 @@ interface OrganFurSpec {
 }
 
 const FUR_ORGAN_SPECS: Readonly<Record<string, OrganFurSpec>> = {
-  // Lush groomed neck ruffs & flowing manes
-  A12: { lenMult: 1.4, density: 1.4, lift: 0.36, patchCollar: true },
-  A24: { lenMult: 1.34, density: 1.35, lift: 0.36, patchCollar: true },
-  A11: { lenMult: 1.22, density: 1.2, lift: 0.34, patchCollar: true },
-  // Plush, visibly feathered tails combed strictly along true 3D tail axis with teardrop tip taper (`T05` excludes bell < 573)
-  T01: { lenMult: 0.78, density: 1.15, lift: 0.23 },
-  T02: { lenMult: 0.72, density: 1.08, lift: 0.21 },
-  T03: { lenMult: 0.7, density: 1.08, lift: 0.2 },
-  T04: { lenMult: 0.68, density: 1.02, lift: 0.2 },
-  T05: { lenMult: 0.76, density: 1.15, lift: 0.22, localLimit: 573 },
-  T07: { lenMult: 0.72, density: 1.08, lift: 0.22 },
-  T08: { lenMult: 0.72, density: 1.06, lift: 0.21 },
-  T20: { lenMult: 0.6, density: 0.96, lift: 0.2 },
-  // Soft visibly fluffy heads (plush cheeks & crown; eyes excluded via region === 1)
-  H01: { lenMult: 0.56, density: 0.62, lift: 0.28 },
-  H02: { lenMult: 0.6, density: 0.68, lift: 0.29 },
-  H03: { lenMult: 0.66, density: 0.74, lift: 0.31 },
-  H04: { lenMult: 0.6, density: 0.68, lift: 0.29 },
-  H12: { lenMult: 0.62, density: 0.7, lift: 0.29 },
-  // Plush contoured outer ear tufts
-  S06: { lenMult: 0.66, density: 0.74, lift: 0.25 },
-  S07: { lenMult: 0.62, density: 0.7, lift: 0.24 },
-  S08: { lenMult: 0.84, density: 0.88, lift: 0.29 },
+  // Soft groomed neck ruffs & flowing manes hugging shoulders
+  A12: { lenMult: 1.18, density: 1.35, lift: 0.24, patchCollar: true },
+  A24: { lenMult: 1.14, density: 1.3, lift: 0.24, patchCollar: true },
+  A11: { lenMult: 1.06, density: 1.18, lift: 0.22, patchCollar: true },
+  // Sleek feathered tails combed strictly along true 3D tail axis with teardrop tip taper (`T05` excludes bell < 573)
+  T01: { lenMult: 0.68, density: 1.12, lift: 0.16 },
+  T02: { lenMult: 0.64, density: 1.06, lift: 0.15 },
+  T03: { lenMult: 0.62, density: 1.06, lift: 0.14 },
+  T04: { lenMult: 0.6, density: 1.0, lift: 0.14 },
+  T05: { lenMult: 0.66, density: 1.12, lift: 0.15, localLimit: 573 },
+  T07: { lenMult: 0.64, density: 1.06, lift: 0.15 },
+  T08: { lenMult: 0.64, density: 1.04, lift: 0.15 },
+  T20: { lenMult: 0.54, density: 0.94, lift: 0.14 },
+  // Velvety contour-hugging heads (soft cheeks & crown; eyes excluded via region === 1)
+  H01: { lenMult: 0.44, density: 0.64, lift: 0.14 },
+  H02: { lenMult: 0.48, density: 0.7, lift: 0.15 },
+  H03: { lenMult: 0.5, density: 0.74, lift: 0.16 },
+  H04: { lenMult: 0.48, density: 0.7, lift: 0.15 },
+  H12: { lenMult: 0.48, density: 0.7, lift: 0.15 },
+  // Neat contoured outer ear tufts
+  S06: { lenMult: 0.54, density: 0.76, lift: 0.17 },
+  S07: { lenMult: 0.5, density: 0.72, lift: 0.16 },
+  S08: { lenMult: 0.66, density: 0.88, lift: 0.2 },
   // Sleek upper thighs & shoulders ONLY (keeps bare paws/hooves/shins 100% spotless!)
-  L01: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
-  L02: { lenMult: 0.5, density: 0.58, lift: 0.2, upperLimb: true },
-  L03: { lenMult: 0.5, density: 0.58, lift: 0.2, upperLimb: true },
-  L04: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
-  L06: { lenMult: 0.5, density: 0.58, lift: 0.2, upperLimb: true },
-  L07: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
-  L12: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
-  L14: { lenMult: 0.5, density: 0.58, lift: 0.2, upperLimb: true },
-  L19: { lenMult: 0.5, density: 0.58, lift: 0.2, upperLimb: true },
-  L21: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
-  L22: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
-  L36: { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true },
+  L01: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
+  L02: { lenMult: 0.4, density: 0.58, lift: 0.13, upperLimb: true },
+  L03: { lenMult: 0.4, density: 0.58, lift: 0.13, upperLimb: true },
+  L04: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
+  L06: { lenMult: 0.4, density: 0.58, lift: 0.13, upperLimb: true },
+  L07: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
+  L12: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
+  L14: { lenMult: 0.4, density: 0.58, lift: 0.13, upperLimb: true },
+  L19: { lenMult: 0.4, density: 0.58, lift: 0.13, upperLimb: true },
+  L21: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
+  L22: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
+  L36: { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true },
 };
 
-const DEFAULT_HEAD_SPEC: OrganFurSpec = { lenMult: 0.56, density: 0.62, lift: 0.28 };
-const DEFAULT_TAIL_SPEC: OrganFurSpec = { lenMult: 0.72, density: 1.08, lift: 0.21 };
-const DEFAULT_LIMB_SPEC: OrganFurSpec = { lenMult: 0.48, density: 0.56, lift: 0.2, upperLimb: true };
+const DEFAULT_HEAD_SPEC: OrganFurSpec = { lenMult: 0.44, density: 0.64, lift: 0.14 };
+const DEFAULT_TAIL_SPEC: OrganFurSpec = { lenMult: 0.64, density: 1.06, lift: 0.15 };
+const DEFAULT_LIMB_SPEC: OrganFurSpec = { lenMult: 0.38, density: 0.56, lift: 0.13, upperLimb: true };
 
 /** True when a creature has either a full mammalian fur coat or authored furry organs. */
 export function hasCreatureFurCoat(
@@ -413,31 +413,31 @@ export function combDocument(
           if (thighFactor >= 0.22) {
             // Sleek upper-thigh / shoulder transition fading cleanly into bare lower legs
             const fade = Math.max(0.28, 1 - midKneeW * 3.0) * (1 - distalLimbW * 4.0);
-            lenMult = 0.62 * fade;
+            lenMult = 0.54 * fade;
             density = 0.68 * fade;
-            lift = 0.21;
-            widthMult = 0.78;
-            combX = px >= 0 ? 0.05 : -0.05;
+            lift = 0.14;
+            widthMult = 0.76;
+            combX = px >= 0 ? 0.04 : -0.04;
             combY = -0.96;
             combZ = -0.25;
-            scatter = 0.045;
+            scatter = 0.035;
             combZone = 1;
           } else {
             const yNorm = (py - coreMinY) / coreSpanY;
             const zNorm = (pz - coreMinZ) / coreSpanZ;
-            // Plush neck ruff, shoulder mane & silky belly fringe readable from BOTH side & 45-deg top-down!
+            // Subtle groomed chest/neck ruff & soft belly fringe hugging the body contour
             const ruff =
-              (zNorm > 0.56 && yNorm > 0.3 ? (zNorm - 0.56) * 0.64 : 0) +
-              (yNorm > 0.58 ? (yNorm - 0.58) * 0.42 : 0) +
-              (ny < -0.3 ? 0.18 : 0);
-            const dorsalDamp = ny > 0.62 ? 0.94 : 1.0;
-            lenMult = 1.0 + Math.min(0.36, ruff);
+              (zNorm > 0.58 && yNorm > 0.32 ? (zNorm - 0.58) * 0.42 : 0) +
+              (yNorm > 0.62 ? (yNorm - 0.62) * 0.26 : 0) +
+              (ny < -0.32 ? 0.12 : 0);
+            const dorsalDamp = ny > 0.45 ? 0.68 : 1.0;
+            lenMult = 1.0 + Math.min(0.24, ruff);
             density = 1.0;
-            lift = (0.36 + Math.min(0.1, ruff * 0.22)) * dorsalDamp;
-            combX = px >= 0 ? 0.07 : -0.07;
-            combY = ny < -0.25 ? -0.4 : -0.24;
+            lift = (0.21 + Math.min(0.06, ruff * 0.16)) * dorsalDamp;
+            combX = px >= 0 ? 0.06 : -0.06;
+            combY = ny < -0.25 ? -0.36 : -0.24;
             combZ = -0.96;
-            scatter = 0.055;
+            scatter = 0.042;
             combZone = 0;
           }
         } else {
@@ -578,10 +578,10 @@ export function combDocument(
   }
   const pool = chosen.length >= Math.min(candidates.length, 1000) ? chosen : candidates;
 
-  // Plush, visibly layered brushed fur lock budget (1 always-front-facing triangle per lock!)
+  // Dense, finely-layered silky fur lock budget
   const defaultLod0Cap = isFullBody
-    ? 12800
-    : Math.min(4800, Math.max(1200, Math.round(pool.length * 1.25)));
+    ? 17200
+    : Math.min(5800, Math.max(1600, Math.round(pool.length * 1.45)));
 
   const count = Math.min(opts?.maxLod0Tufts ?? defaultLod0Cap, pool.length * 2);
   if (count <= 0) {
@@ -650,19 +650,20 @@ export function combDocument(
     ay *= invA;
     az *= invA;
 
-    const extent = effSpan * baseReach * cand.lenMult * (0.86 + 0.3 * next() + 0.06 * clump);
-    // Painterly layered fur-lock width: clearly visible at 45-deg combat distance AND silky-clean up close!
+    const extent = effSpan * baseReach * cand.lenMult * (0.86 + 0.28 * next() + 0.05 * clump);
+    // Fine silky fur-lock width: tactile & soft without chunky paper-spike edges!
     const halfW = Math.min(
-      0.045,
-      Math.min(extent * 0.145, effSpan * (0.004 + 0.0016 * next()) * cand.widthMult),
+      0.024,
+      Math.min(extent * 0.145, effSpan * (0.0031 + 0.0012 * next()) * cand.widthMult),
     );
-    const sink = -0.1 * extent;
+    // Embed roots firmly into the skin surface so every lock grows organically out of the flesh
+    const sink = -0.18 * extent;
 
-    // Tangent-plane micro-jitter on ALL strands (eliminates regular SDF vertex-grid stitch rows!)
+    // Subtle tangent-plane jitter (small enough to never float roots off curved necks/ears/tails)
     const bx = ny * tz - nz * ty;
     const by = nz * tx - nx * tz;
     const bz = nx * ty - ny * tx;
-    const jitterAmp = effSpan * (cand.combZone === 3 ? 0.0038 : 0.0075);
+    const jitterAmp = effSpan * (cand.combZone === 0 ? 0.003 : 0.0016);
     const uOff = (next() - 0.5) * jitterAmp;
     const vOff = (next() - 0.5) * jitterAmp;
     const jx = tx * uOff + bx * vOff;
